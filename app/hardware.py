@@ -24,7 +24,87 @@ MODEL_ASSETS_BASE = os.getenv(
 
 # Models we host ourselves and sideload into Ollama (GGUF + the Ollama import recipe). Salamandra
 # (BSC, Apache-2.0) is the Catalan pick — see the ChatML template from its tokenizer_config.
+QWEN3_17B_TEMPLATE = """
+{{- $lastUserIdx := -1 -}}
+{{- range $idx, $msg := .Messages -}}
+{{- if eq $msg.Role "user" }}{{ $lastUserIdx = $idx }}{{ end -}}
+{{- end }}
+{{- if or .System .Tools }}<|im_start|>system
+{{ if .System }}
+{{ .System }}
+{{- end }}
+{{- if .Tools }}
+
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{{- range .Tools }}
+{"type": "function", "function": {{ .Function }}}
+{{- end }}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+{{- end -}}
+<|im_end|>
+{{ end }}
+{{- range $i, $_ := .Messages }}
+{{- $last := eq (len (slice $.Messages $i)) 1 -}}
+{{- if eq .Role "user" }}<|im_start|>user
+{{ .Content }}
+{{- if and $.IsThinkSet (eq $i $lastUserIdx) }}
+   {{- if $.Think -}}
+      {{- " "}}/think
+   {{- else -}}
+      {{- " "}}/no_think
+   {{- end -}}
+{{- end }}<|im_end|>
+{{ else if eq .Role "assistant" }}<|im_start|>assistant
+{{ if (and $.IsThinkSet (and .Thinking (or $last (gt $i $lastUserIdx)))) -}}
+<think>{{ .Thinking }}</think>
+{{ end -}}
+{{ if .Content }}{{ .Content }}
+{{- else if .ToolCalls }}<tool_call>
+{{ range .ToolCalls }}{"name": "{{ .Function.Name }}", "arguments": {{ .Function.Arguments }}}
+{{ end }}</tool_call>
+{{- end }}{{ if not $last }}<|im_end|>
+{{ end }}
+{{- else if eq .Role "tool" }}<|im_start|>user
+<tool_response>
+{{ .Content }}
+</tool_response><|im_end|>
+{{ end }}
+{{- if and (ne .Role "assistant") $last }}<|im_start|>assistant
+{{ if and $.IsThinkSet (not $.Think) -}}
+<think>
+
+</think>
+
+{{ end -}}
+{{ end }}
+{{- end }}"""
+
 MIRROR_MODELS = {
+    # qwen3:1.7b — the Fase-1 DEFAULT chat model (weak+mid tiers), served from OUR release
+    # from day one (sovereign; Apache-2.0 allows redistribution). gguf = the registry Q4_K_M
+    # weights blob verbatim (content-addressed: file sha256 == the blob digest). template and
+    # params replicate the registry recipe EXACTLY (temp 0.6 / top_k 20 / top_p 0.95 /
+    # repeat_penalty 1 / ChatML+think stops) so mirror-served behaves byte-identical to pulled.
+    "qwen3:1.7b": {
+        "gguf":     "qwen3-1.7b-Q4_K_M.gguf",
+        "sha256":   "3d0b790534fe4b79525fc3692950408dca41171676ed7e21db57af5c65ef6ab6",
+        "size":     1359279776,
+        "template": QWEN3_17B_TEMPLATE,
+        "stop":     ["<|im_start|>", "<|im_end|>"],
+        "num_ctx":  8192,
+        "params":   {"temperature": 0.6, "top_k": 20, "top_p": 0.95, "repeat_penalty": 1},
+    },
+
     "salamandra-2b-instruct": {
         "gguf": "salamandra-2b-instruct-Q4_K_M.gguf",
         "sha256": "3984c6f0204a981379aa02ddbe67a7c7ebe6f26c9bc0543832cf77bd2b665a33",

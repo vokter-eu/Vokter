@@ -37,16 +37,16 @@ def _default_db_path() -> str:
 
 
 OLLAMA_URL  = os.getenv("VOKTER_OLLAMA_URL",  "http://ollama:11434")
-CHAT_MODEL  = os.getenv("VOKTER_CHAT_MODEL",  "qwen2.5:3b")  # default: the CPU sweet spot —
-                                                            # NON-SWA (prompt cache works, so
-                                                            # first-token ~1s vs gemma's ~10s on
-                                                            # a weak CPU), doesn't dump stored
-                                                            # memory like llama3.2:3b, decent
-                                                            # es/ca. Curated chips = qwen2.5 tiers +
-                                                            # llama3.1:8b (balanced) + Salamandra (see
-                                                            # hwdetect CATALOG); any other model
-                                                            # (gemma3:4b, llama3.2:3b, …) is reachable
-                                                            # via the free-text "any Ollama model" field.
+CHAT_MODEL  = os.getenv("VOKTER_CHAT_MODEL",  "qwen3:1.7b")  # default (Fase-1 coronation 2026-11-27,
+                                                            # SWEEP_v1): NON-SWA (prompt cache works,
+                                                            # first-token ~1s), beat the old qwen2.5
+                                                            # 1.5b/3b controls outright — invoices
+                                                            # 12/12 ZERO sign-flips, confab 5/5, clean
+                                                            # template/es, 2.2 GiB. Curated chips =
+                                                            # qwen3:1.7b (weak+mid) + llama3.1:8b
+                                                            # (balanced) + qwen3:14b (powerful) +
+                                                            # Salamandra (ca); see hwdetect CATALOG.
+                                                            # Any other model reachable via free-text.
 EMBED_MODEL = os.getenv("VOKTER_EMBED_MODEL", "bge-m3")  # multilingual embedder (1024-dim).
                                                           # Replaced nomic-embed-text: measured to
                                                           # FIX short/implicit non-English retrieval
