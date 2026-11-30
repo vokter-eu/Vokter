@@ -22,6 +22,7 @@ import memory
 from chat import is_local_human_session
 from db import get_db
 from safety import HUMAN, enforce_http
+from secret_redaction import redact_secrets
 
 router = APIRouter()
 
@@ -86,6 +87,9 @@ async def memory_add(item: MemoryIn, x_vokter_human_session: str | None = Header
     content = item.content.strip()
     if not content:
         raise HTTPException(400, "empty memory")
+    # INPUT-EDGE secret redaction (same chokepoint as chat): a typed/approved fact must not carry
+    # a raw credential into the memory table. See app/secret_redaction.py.
+    content, _ = redact_secrets(content, memory.trigger_lang(content))
     # Whitelist source so a caller can only ever set a known provenance; anything
     # else falls back to 'told'. Storing here is ALWAYS an explicit user action —
     # the 2c chip's [Remember]/[Edit], or the review window's typed add.
@@ -101,6 +105,7 @@ async def memory_edit(mem_id: int, item: MemoryIn, x_vokter_human_session: str |
     content = item.content.strip()
     if not content:
         raise HTTPException(400, "empty memory")
+    content, _ = redact_secrets(content, memory.trigger_lang(content))   # input-edge redaction
     if not memory.edit(mem_id, content):
         raise HTTPException(404, "no such memory")
     asyncio.create_task(memory.embed_pending())   # A1: re-embed the corrected fact
@@ -171,6 +176,7 @@ async def memory_suggest(item: SuggestIn,
     message = item.message.strip()
     if not message:
         return {"suggestions": []}
+    message, _ = redact_secrets(message, memory.trigger_lang(message))   # input-edge redaction
     context = (_recent_user_context(item.conversation_id, message)
                if item.conversation_id else [])
     proposed = await memory.extract_candidate(message, context=context)

@@ -14,7 +14,9 @@ from pydantic import BaseModel, field_validator
 
 from chat import is_local_human_session, require_human
 from db import get_db
+from memory import trigger_lang
 from safety import HUMAN, enforce_http
+from secret_redaction import redact_secrets
 
 router = APIRouter()
 
@@ -105,6 +107,10 @@ def create_task(req: CreateTask, confirm: bool = False,
     # caller (incl. MCP/peer) is nonhuman → the gateway collapses schedule.create to BLOCK.
     context = HUMAN if is_local_human_session(x_vokter_human_session) else "autonomous"
     enforce_http("schedule.create", req.name, context=context, confirmed=confirm)
+    # INPUT-EDGE secret redaction: both the goal (stored + re-run by the planner) and the name
+    # (stored + shown) must not carry a raw credential into the DB. See secret_redaction.
+    req.goal, _ = redact_secrets(req.goal, trigger_lang(req.goal))
+    req.name, _ = redact_secrets(req.name, trigger_lang(req.name))
     task_id = str(uuid.uuid4())
     now = time.time()
     interval_seconds = _parse_interval(req.interval)
@@ -161,11 +167,11 @@ def patch_task(task_id: str, req: PatchTask, x_vokter_human_session: str | None 
         if req.name is not None:
             if not req.name.strip():
                 raise HTTPException(400, "name cannot be empty")
-            updates["name"] = req.name.strip()
+            updates["name"] = redact_secrets(req.name.strip(), trigger_lang(req.name))[0]
         if req.goal is not None:
             if not req.goal.strip():
                 raise HTTPException(400, "goal cannot be empty")
-            updates["goal"] = req.goal.strip()
+            updates["goal"] = redact_secrets(req.goal.strip(), trigger_lang(req.goal))[0]
         if req.interval is not None:
             interval_seconds = _parse_interval(req.interval)
             updates["interval_seconds"] = interval_seconds

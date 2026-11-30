@@ -24,6 +24,8 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
 from chat import require_human
+from memory import trigger_lang
+from secret_redaction import redact_secrets
 from agent_client import call_a2a, fetch_card
 from nostr_outbound import call_nostr
 from agent_profile import build_agent_card
@@ -94,6 +96,9 @@ async def agents_attest(req: AttestReq, x_vokter_human_session: str | None = Hea
     Distinct from /rate, which only updates the private local trust list.
     """
     require_human(x_vokter_human_session)
+    # INPUT-EDGE redaction: the note is PUBLISHED PUBLICLY to Nostr relays (NIP-32, under the
+    # human's key) — an irrevocable broadcast, strictly worse than storage. Strip secrets first.
+    req.note, _ = redact_secrets(req.note, trigger_lang(req.note))
     try:
         event_id = await publish_attestation(req.id, req.label, req.note)
     except ValueError as exc:
@@ -159,6 +164,9 @@ async def agents_talk(req: TalkReq, x_vokter_human_session: str | None = Header(
     # Human-initiated outbound only (CRITICAL-1): the HTTP target path had no gateway choke, so a
     # loopback caller could make Vokter message arbitrary endpoints.
     require_human(x_vokter_human_session)
+    # INPUT-EDGE secret redaction: this message goes OUTBOUND to a peer (egress). A credential the
+    # user typed must not leave the box. Redact-and-continue, same chokepoint. See secret_redaction.
+    req.message, _ = redact_secrets(req.message, trigger_lang(req.message))
     target = req.target.strip()
     if target.startswith("nostr:"):
         # Fire-and-forget transport: call_nostr publishes the DM and waits for the
