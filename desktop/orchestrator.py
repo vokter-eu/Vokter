@@ -101,7 +101,7 @@ OLLAMA_PORT = int(os.environ.get("VOKTER_DESKTOP_OLLAMA_PORT", "11435"))
 # 8081 on purpose: the leftover Docker vokter-app squats on 8080. A desktop app
 # also shouldn't collide with a dev server on the conventional 8080.
 BACKEND_PORT = int(os.environ.get("VOKTER_DESKTOP_BACKEND_PORT", "8081"))
-CHAT_MODEL  = os.environ.get("VOKTER_CHAT_MODEL",  "qwen2.5:3b")  # first-run pull default (see
+CHAT_MODEL  = os.environ.get("VOKTER_CHAT_MODEL",  "qwen3:1.7b")  # first-run pull default (see
 EMBED_MODEL = os.environ.get("VOKTER_EMBED_MODEL", "bge-m3")  # config.py rationale)
 
 # Sovereign mirror for GGUF models we host ourselves (same host as the Catalan chat model —
@@ -115,7 +115,87 @@ MODEL_ASSETS_BASE = os.environ.get(
 # Models provisioned by SIDELOAD (download our GGUF → verify sha256 → create in Ollama) instead
 # of a registry pull. bge-m3 is an EMBEDDING GGUF (bert arch): passthrough template, NO chat
 # stop/num_ctx. sha256/size pin OUR hosted copy (Q4_K_M, 1024-dim). Matches app/hardware.py.
+QWEN3_17B_TEMPLATE = """
+{{- $lastUserIdx := -1 -}}
+{{- range $idx, $msg := .Messages -}}
+{{- if eq $msg.Role "user" }}{{ $lastUserIdx = $idx }}{{ end -}}
+{{- end }}
+{{- if or .System .Tools }}<|im_start|>system
+{{ if .System }}
+{{ .System }}
+{{- end }}
+{{- if .Tools }}
+
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{{- range .Tools }}
+{"type": "function", "function": {{ .Function }}}
+{{- end }}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+{{- end -}}
+<|im_end|>
+{{ end }}
+{{- range $i, $_ := .Messages }}
+{{- $last := eq (len (slice $.Messages $i)) 1 -}}
+{{- if eq .Role "user" }}<|im_start|>user
+{{ .Content }}
+{{- if and $.IsThinkSet (eq $i $lastUserIdx) }}
+   {{- if $.Think -}}
+      {{- " "}}/think
+   {{- else -}}
+      {{- " "}}/no_think
+   {{- end -}}
+{{- end }}<|im_end|>
+{{ else if eq .Role "assistant" }}<|im_start|>assistant
+{{ if (and $.IsThinkSet (and .Thinking (or $last (gt $i $lastUserIdx)))) -}}
+<think>{{ .Thinking }}</think>
+{{ end -}}
+{{ if .Content }}{{ .Content }}
+{{- else if .ToolCalls }}<tool_call>
+{{ range .ToolCalls }}{"name": "{{ .Function.Name }}", "arguments": {{ .Function.Arguments }}}
+{{ end }}</tool_call>
+{{- end }}{{ if not $last }}<|im_end|>
+{{ end }}
+{{- else if eq .Role "tool" }}<|im_start|>user
+<tool_response>
+{{ .Content }}
+</tool_response><|im_end|>
+{{ end }}
+{{- if and (ne .Role "assistant") $last }}<|im_start|>assistant
+{{ if and $.IsThinkSet (not $.Think) -}}
+<think>
+
+</think>
+
+{{ end -}}
+{{ end }}
+{{- end }}"""
+
 MIRROR_MODELS = {
+    # qwen3:1.7b — the Fase-1 DEFAULT chat model (weak+mid tiers), served from OUR release
+    # from day one (sovereign; Apache-2.0 allows redistribution). gguf = the registry Q4_K_M
+    # weights blob verbatim (content-addressed: file sha256 == the blob digest). template and
+    # params replicate the registry recipe EXACTLY (temp 0.6 / top_k 20 / top_p 0.95 /
+    # repeat_penalty 1 / ChatML+think stops) so mirror-served behaves byte-identical to pulled.
+    "qwen3:1.7b": {
+        "gguf":     "qwen3-1.7b-Q4_K_M.gguf",
+        "sha256":   "3d0b790534fe4b79525fc3692950408dca41171676ed7e21db57af5c65ef6ab6",
+        "size":     1359279776,
+        "template": QWEN3_17B_TEMPLATE,
+        "stop":     ["<|im_start|>", "<|im_end|>"],
+        "num_ctx":  8192,
+        "params":   {"temperature": 0.6, "top_k": 20, "top_p": 0.95, "repeat_penalty": 1},
+    },
+
     "bge-m3": {
         "gguf":     "bge-m3-Q4_K_M.gguf",
         "sha256":   "6d39681b26c61279ac1f82db35a04a05009e94c415b51c858ff571489a82fc06",
@@ -516,18 +596,18 @@ _boot_chat_model_cache: str | None = None
 
 
 def _boot_chat_model() -> str:
-    """The chat model THIS boot ensures + hands the backend. qwen2.5:3b (CHAT_MODEL) is the GLOBAL
-    default; this only DOWNGRADES a weak machine's FIRST run to the ultra-light tier so it doesn't
-    eat a 2 GB model it can't run well. Computed once (needs a running Ollama for the store check):
+    """The chat model THIS boot ensures + hands the backend. qwen3:1.7b (CHAT_MODEL) is the GLOBAL
+    default; after the Fase-1 coronation ultralight==light==qwen3:1.7b, so a weak box and a normal
+    box get the SAME default model (the old 1.5b/3b split is gone — qwen3:1.7b beat both controls at
+    ~1.4 GB). Computed once (needs a running Ollama for the store check):
 
       1. An ALREADY-INSTALLED candidate wins — a returning user is never surprise-pulled a second
-         model (default first, then the ultra-light tier). Covers upgrades (3b already there) and a
-         weak box's second boot (1.5b already there).
-      2. Genuine first run (no known chat model present) → hardware-appropriate: a weak CPU-only
-         machine → the ultra-light tier (qwen2.5:1.5b, ~1 GB); everyone else → the 3b default.
+         model. Covers upgrades (a leftover qwen2.5 bootstrap already there) and second boots.
+      2. Genuine first run (no known chat model present) → hardware-appropriate via recommend():
+         capable GPU/Apple → powerful (qwen3:14b); everyone else → the qwen3:1.7b default.
 
     Reuses hwdetect — the picker's own SINGLE SOURCE OF TRUTH — so the first-run pull can't drift
-    from what Settings shows. Any failure degrades to the 3b default and is LOGGED (never silently
+    from what Settings shows. Any failure degrades to the default and is LOGGED (never silently
     masks a broken bundle); model selection must never block boot."""
     global _boot_chat_model_cache
     if _boot_chat_model_cache is not None:
@@ -609,6 +689,42 @@ def ensure_models() -> None:
             _sideload_streaming(model, MIRROR_MODELS[model], index=i, count=len(models))
         else:
             _pull_streaming(model, index=i, count=len(models))
+            # A pin without a check is decorative: a registry pull must land the EXACT bytes
+            # the CATALOG pinned, or the model is never loaded (fail-closed, like a failed pull).
+            _verify_pulled_digest(model)
+
+
+def _verify_pulled_digest(model: str) -> None:
+    """Supply-chain check for REGISTRY pulls (Fase-1): the just-pulled manifest's sha256 must
+    equal the digest pinned in hwdetect.CATALOG. Mirror models never reach here (their GGUF
+    sha256 is verified at download by the sideload); a model with no pin (free-text picks,
+    legacy entries) has nothing to check. A MISMATCH means the tag moved or the registry served
+    different bytes than the ones the A/B gates validated → clean reject via die(): loud
+    message, model NEVER handed to the backend — same fail-closed semantics as a failed pull."""
+    try:
+        if str(APP_DIR) not in sys.path:
+            sys.path.insert(0, str(APP_DIR))
+        import hwdetect
+        pin = next((c.get("digest") for c in hwdetect.CATALOG
+                    if c["model"] == model and c.get("source") == "registry"), None)
+    except Exception as e:                      # pin lookup must never brick boot by itself
+        log(f"digest-pin lookup failed for {model} (skipping check): {e}")
+        return
+    if not pin:
+        return
+    name, _, tag = model.partition(":")
+    manifest = (OLLAMA_MODELS_DIR / "manifests" / "registry.ollama.ai" / "library"
+                / name / (tag or "latest"))
+    try:
+        actual = "sha256:" + hashlib.sha256(manifest.read_bytes()).hexdigest()
+    except OSError as e:
+        die(f"digest check: cannot read the pulled manifest for {model}: {e}")
+        return
+    if actual != pin:
+        die(f"SUPPLY-CHAIN REJECT: {model} pulled as {actual} but the catalog pins {pin} — "
+            f"the tag moved or the registry served different bytes than the validated ones. "
+            f"The model was NOT loaded. Re-validate and re-pin deliberately before using it.")
+    log(f"digest verified for {model}: {actual[:19]}… == catalog pin")
 
 
 def _installed_models() -> set[str]:
@@ -753,10 +869,21 @@ def _sideload_streaming(model: str, meta: dict, index: int, count: int) -> None:
                 with urllib.request.urlopen(push, timeout=1800) as r:
                     if getattr(r, "status", 200) not in (200, 201):
                         die(f"embedder {model} blob import failed ({r.status})")
+        # A CHAT mirror model (qwen3:1.7b) carries its full baked recipe — stop/num_ctx plus
+        # sampling params — so mirror-served behaves identical to registry-pulled. The embedder
+        # (bge-m3) has none of these keys and keeps its minimal template-only create.
+        create_body: dict = {"model": model, "files": {meta["gguf"]: digest},
+                             "template": meta["template"], "stream": True}
+        params = dict(meta.get("params", {}))
+        if "stop" in meta:
+            params["stop"] = meta["stop"]
+        if "num_ctx" in meta:
+            params["num_ctx"] = meta["num_ctx"]
+        if params:
+            create_body["parameters"] = params
         create = urllib.request.Request(
             f"{OLLAMA_URL}/api/create",
-            data=json.dumps({"model": model, "files": {meta["gguf"]: digest},
-                             "template": meta["template"], "stream": True}).encode(),
+            data=json.dumps(create_body).encode(),
             headers={"Content-Type": "application/json"}, method="POST")
         saw_success = False
         with urllib.request.urlopen(create, timeout=1800) as resp:

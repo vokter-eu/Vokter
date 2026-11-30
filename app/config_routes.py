@@ -192,9 +192,14 @@ async def _sideload_gen(name: str, meta: dict):
                                          headers={"Content-Length": str(os.path.getsize(tmp))})
                 if push.status_code not in (200, 201):
                     yield _sse({"error": f"blob import failed ({push.status_code})"}); return
+            # parameters = the model's full baked recipe: stop/num_ctx plus any sampling
+            # params (meta["params"]) — a mirror-served model must behave identical to its
+            # registry-pulled twin (qwen3 bakes temp 0.6/top_k 20/top_p 0.95; omitting them
+            # would silently run engine defaults instead).
             async with client.stream("POST", f"{base}/api/create", json={
                     "model": name, "files": {meta["gguf"]: digest}, "template": meta["template"],
-                    "parameters": {"stop": meta["stop"], "num_ctx": meta["num_ctx"]},
+                    "parameters": {**meta.get("params", {}),
+                                   "stop": meta["stop"], "num_ctx": meta["num_ctx"]},
                     "stream": True}) as r:
                 if r.status_code != 200:
                     await r.aread(); yield _sse({"error": f"create failed ({r.status_code})"}); return

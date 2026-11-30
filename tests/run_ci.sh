@@ -13,6 +13,10 @@
 #     on the frozen .deb in the clean-VM acceptance (151/0 as of 2026-11-25).
 #   * memory_precision_eval / memory_retrieval_eval — need a live Ollama with bge-m3.
 #   * browser_containment_fire.py — needs bwrap/pasta on the host.
+#   * mirror_completeness_gate.py — PRE-RELEASE gate: HEADs (and hashes) every mirror-served
+#     GGUF at MODEL_ASSETS_BASE to prove the host actually serves what CATALOG/MIRROR_MODELS
+#     promise. Needs outbound HTTPS → not hermetic. RUN IT before cutting a release or shipping
+#     a model remap (a missing asset 404s a fresh install but is invisible to the suite below).
 # See .github/workflows/README.md for the full honesty map.
 set -u
 cd "$(dirname "$0")/.."

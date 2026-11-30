@@ -8,8 +8,8 @@ and the first-run pull can never drift.
 
 Everything is read on-device (no network, no phone-home). Recommendation bakes in the CPU/SWA
 lesson: gemma3:4b uses sliding-window attention → ~10 s first token on a weak CPU (the prompt cache
-can't help), while qwen2.5:3b is non-SWA → ~1 s. A bigger model is only suggested with a GPU or a
-capable CPU; a weak CPU-only machine gets the ultra-light tier (qwen2.5:1.5b).
+can't help), while the qwen2.5/qwen3 family is non-SWA → ~1 s. A bigger model is only suggested with
+a GPU or a capable CPU; weak and normal CPU-only machines get the default tier (qwen3:1.7b).
 """
 import os
 import platform
@@ -18,11 +18,26 @@ import subprocess
 # Tier → curated model. size_gb is the first-run download size (what the user actually feels).
 # `source`: "registry" → pulled from the Ollama registry (ollama.com); "mirror" → GGUF fetched
 # from OUR host and sideloaded into Ollama (sovereign — see MIRROR_MODELS in hardware.py).
+# `digest`: for REGISTRY entries, the pinned manifest sha256 — verified POST-PULL by the
+# orchestrator (_verify_pulled_digest): a moved tag / different bytes = clean reject, never
+# loaded. Mirror entries pin their GGUF sha256 in MIRROR_MODELS instead (verified at download).
+# qwen3:14b (9.3 GB) exceeds GitHub's ~2 GiB/asset release limit → registry+digest-check for
+# now; split-GGUF mirror is the noted fast-follow.
+#
+# FASE-1 model coronation (2026-11-27, A/B sweep vokter-internal/SWEEP_v1): qwen3:1.7b replaces
+# BOTH 1.5b (weak) and 3b (mid) — it beat the controls on invoices (12/12, ZERO sign-flips vs the
+# 3b's 4) with confab 5/5, clean template/ES, at 2.2 GiB / 15 tok·s. qwen3:14b replaces the 14b
+# (perfect, beat qwen2.5:14b). Both passed the privacy admission gate (template identical to each
+# other, no leak — unlike qwen3:4b which was rejected for a template leak).
 CATALOG = [
-    {"tier": "ultralight", "model": "qwen2.5:1.5b",   "size_gb": 1.0,  "source": "registry"},
-    {"tier": "light",    "model": "qwen2.5:3b",       "size_gb": 2.0,  "source": "registry"},
+    # qwen3:1.7b is served from OUR MIRROR from day one (Bilal 2026-11-29): the GGUF's sha256
+    # is pinned+verified by the sideload (MIRROR_MODELS in hardware.py / orchestrator.py), so
+    # no registry-manifest digest applies here — the GGUF hash IS the identity anchor.
+    {"tier": "ultralight", "model": "qwen3:1.7b",      "size_gb": 1.4,  "source": "mirror"},
+    {"tier": "light",    "model": "qwen3:1.7b",        "size_gb": 1.4,  "source": "mirror"},
     {"tier": "balanced", "model": "llama3.1:8b",      "size_gb": 4.9,  "source": "registry"},
-    {"tier": "powerful", "model": "qwen2.5:14b",      "size_gb": 9.0,  "source": "registry"},
+    {"tier": "powerful", "model": "qwen3:14b",         "size_gb": 9.3,  "source": "registry",
+     "digest": "sha256:bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8"},
     {"tier": "catalan",  "model": "salamandra-2b-instruct", "size_gb": 1.5, "source": "mirror"},
     # VISION (Phase 2, image understanding — NOT a chat tier): a VLM for true image Q&A
     # ("what's in this photo", read a diagram/chart, messy layouts Tesseract can't parse).
@@ -107,7 +122,7 @@ def detect() -> dict:
 
 
 def _capable_gpu(hw: dict) -> bool:
-    """True when the box can run the powerful tier (qwen2.5:14b, ~9 GB) with dignity. Discrete GPU:
+    """True when the box can run the powerful tier (qwen3:14b, ~9.3 GB) with dignity. Discrete GPU:
     ≥16 GB DEDICATED VRAM. Apple: unified memory is SHARED with the OS, so require ≥32 GB total (a
     16 GB Mac would be tight/swappy with a ~9 GB model) — don't let vram==ram trip the discrete
     threshold. Pure CPU is never capable (single-digit tok/s). This is the SINGLE definition of
@@ -163,10 +178,10 @@ def visible_catalog(hw: dict) -> list[dict]:
     """The curated model chips a user should SEE in the picker — gated to what THEIR machine can run
     with dignity, instead of showing everyone every tier. Rationale (product): a big model on a
     normal/weak box is a bad first experience (scary download, eats/thrashes RAM). So:
-      * ultralight (qwen2.5:1.5b), light (qwen2.5:3b = DEFAULT) and catalan (salamandra) → ALWAYS
+      * ultralight==light (qwen3:1.7b = DEFAULT) and catalan (salamandra) → ALWAYS
         shown: small, non-SWA, run everywhere with dignity.
       * balanced (llama3.1:8b, ~4.9 GB) → any GPU/Apple or a strong CPU (see _can_run_balanced).
-      * powerful (qwen2.5:14b, ~9 GB) → only where a GPU/Apple runs it well (see _capable_gpu); a
+      * powerful (qwen3:14b, ~9.3 GB) → only where a GPU/Apple runs it well (see _capable_gpu); a
         CPU-only box (incl. a 4-core i3) never sees it.
     The free-text "any Ollama model name" field (power-user, at-own-risk) is SEPARATE and unaffected
     — a technical user who wants a huge model can still type it. Uses the SAME gates as recommend()
@@ -183,18 +198,18 @@ def visible_catalog(hw: dict) -> list[dict]:
 
 def recommend(hw: dict, lang: str = "auto") -> dict:
     """Map detected hardware (and the reply language) → a curated model. Catalan gets Salamandra
-    (BSC, Apache-2.0) — measurably better Catalan than qwen2.5:3b and non-SWA/CPU-fast; qwen2.5:3b
-    stays the GLOBAL default for everything else. A capable GPU/Apple box is auto-recommended the
-    powerful tier (qwen2.5:14b, non-SWA); CPU-only boxes NEVER get it (single-digit tok/s). A mid box
-    (any GPU/Apple, or a strong CPU ≥16 GB/≥8c) gets the balanced tier (llama3.1:8b, non-SWA); a
-    CPU-only box CAPS at balanced. NOTHING here blocks a user: every path returns a model the machine
-    can run, and the free-text field remains for power users.
+    (BSC, Apache-2.0) — measurably better Catalan than the general default and non-SWA/CPU-fast;
+    qwen3:1.7b is the GLOBAL default for everything else. A capable GPU/Apple box is auto-recommended
+    the powerful tier (qwen3:14b); CPU-only boxes NEVER get it (single-digit tok/s). A mid box (any
+    GPU/Apple, or a strong CPU ≥16 GB/≥8c) gets the balanced tier (llama3.1:8b, non-SWA); a CPU-only
+    box CAPS at balanced. NOTHING here blocks a user: every path returns a model the machine can run,
+    and the free-text field remains for power users.
 
-    Weak CPU-only machines get the ultra-light tier (qwen2.5:1.5b): measured on an i3 (2c/4t, no GPU)
-    at ~0.65 s first token vs qwen2.5:3b's ~2.25 s and ~half the download, same family (non-SWA, so
-    keep_alive/prewarm still bite) — usable-but-lighter, offered as an OPTION here, never a silent
-    global downgrade (measurement 2026-09-14). qwen2.5:3b remains more careful on health/allergy
-    recall, so it stays the default anywhere the machine can run it."""
+    Weak AND normal CPU-only machines both get qwen3:1.7b (ultralight==light after the Fase-1
+    coronation): the A/B sweep (SWEEP_v1, 2026-11-27) showed it beats the old qwen2.5:1.5b/3b controls
+    outright — invoices 12/12 with ZERO sign-flips (3b did 4), confab 5/5, clean template/ES — at
+    ~1.4 GB download / 2.2 GiB RAM / 15 tok·s, non-SWA so keep_alive/prewarm still bite. It is strictly
+    more careful than the models it replaces, so it is the default anywhere the machine can run it."""
     if lang == "ca":
         return _BY_TIER["catalan"]
     ram = hw.get("ram_gb") or 0.0
@@ -204,7 +219,7 @@ def recommend(hw: dict, lang: str = "auto") -> dict:
         tier = "powerful"
     elif _can_run_balanced(hw):                      # modest GPU/Apple, or strong CPU → 8B (CPU caps here)
         tier = "balanced"
-    elif ram < 8 or cores <= 4:                      # weak CPU-only or low RAM → ultra-light (qwen2.5:1.5b)
+    elif ram < 8 or cores <= 4:                      # weak CPU-only or low RAM → ultralight (qwen3:1.7b)
         tier = "ultralight"
     else:                                            # normal CPU-only → the 3b default
         tier = "light"
