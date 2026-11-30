@@ -19,10 +19,25 @@ from db import get_db
 from engine import get_engine, ChatRequest, resolve_base_url
 from hwdetect import detect, vision_model
 from rag import retrieve
+from secret_redaction import redact_secrets, redaction_notice
 import memory
 
 router = APIRouter()
 log = logging.getLogger("vokter.chat")
+
+# Conversations already shown the one-time "I redacted a secret" notice. In-memory (per process):
+# worst case after a restart is the notice shows once more — never a leak, never silence.
+_redaction_warned: set[str] = set()
+
+
+def _notice_once(conv_id: str, classes: list[str], lang: str) -> str:
+    """The redaction notice for this conversation, exactly once (empty string afterwards)."""
+    if not classes or conv_id in _redaction_warned:
+        return ""
+    msg = redaction_notice(classes, lang)
+    if msg:
+        _redaction_warned.add(conv_id)
+    return msg or ""
 
 
 class Question(BaseModel):
@@ -259,6 +274,15 @@ async def _answer_about_image(q: "Question", human: bool):
 async def ask(q: Question, x_vokter_human_session: str | None = Header(default=None)):
     human = is_local_human_session(x_vokter_human_session)
 
+    # INPUT-EDGE secret redaction — the single chokepoint (see app/secret_redaction.py). Strip
+    # credentials from the user's text HERE, above every downstream use (image Q&A, "remember
+    # that…", RAG, the system prompt, the engine, _save_turn), so the raw secret reaches neither
+    # the model, the plan, nor the conversations/memory tables. Redact-and-continue; the user is
+    # told once per conversation (_notice_once, appended to the answer below). HONEST: the raw
+    # value still existed transiently in the request body until this line.
+    _rlang = memory.trigger_lang(q.question)
+    q.question, _sec_classes = redact_secrets(q.question, _rlang)
+
     # Phase 2 — image Q&A ("what's in this photo", read a diagram/chart). Routed to the VLM BEFORE
     # the text paths: an image question is never a "remember that…" and must not drag in document
     # RAG (we're asking about THIS image, not the store). Capability-gated + fall-closed inside.
@@ -295,6 +319,9 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
                     f"Note: moved {n} older fact{'s' if n != 1 else ''} from always-on to "
                     "as-needed to keep the prompt lean — still saved, and used when relevant."
                 ) + ")")
+            _n = _notice_once(conv_id, _sec_classes, _rlang)
+            if _n:
+                answer += "\n\n" + _n
             _save_turn(conv_id, q.question, answer, human=True)  # this branch is inside `if human:`
             if q.stream:
                 # No model runs here, so there is nothing to stream — but the client asked
@@ -390,6 +417,10 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
                 yield _sse({"type": "error", "detail": "engine error"})
                 return
             full = "".join(parts)
+            _n = _notice_once(conv_id, _sec_classes, _rlang)
+            if _n:
+                yield _sse({"type": "token", "text": "\n\n" + _n})
+                full += "\n\n" + _n
             _save_turn(conv_id, q.question, full, human)
             yield _sse({"type": "done", "answer": full, "sources": sources,
                         "conversation_id": conv_id, "memory_withheld": memory_withheld})
@@ -399,6 +430,9 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
         messages=messages, model=model, context_size=8192, timeout=300,
     ))
 
+    _n = _notice_once(conv_id, _sec_classes, _rlang)
+    if _n:
+        answer += "\n\n" + _n
     _save_turn(conv_id, q.question, answer, human)
 
     return {"answer": answer, "sources": sources, "conversation_id": conv_id,

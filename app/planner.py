@@ -18,7 +18,9 @@ from pydantic import BaseModel
 from agent_config import get_config
 from browser import BrowseRequest, browse as do_browse
 from engine import get_engine, ChatRequest
+from memory import trigger_lang
 from rag import retrieve
+from secret_redaction import redact_secrets
 
 router = APIRouter()
 
@@ -164,8 +166,12 @@ async def _execute(goal: str) -> AsyncGenerator[str, None]:
 async def plan(req: PlanRequest):
     if not req.goal.strip():
         raise HTTPException(400, "goal is empty")
+    # INPUT-EDGE secret redaction — the same chokepoint as chat: strip credentials from the goal
+    # before it reaches the planner model, the plan steps' args, or any tool (this is also the
+    # A2A/MCP path, which reaches the planner via POST /api/plan). See app/secret_redaction.py.
+    goal, _ = redact_secrets(req.goal, trigger_lang(req.goal))
     return StreamingResponse(
-        _execute(req.goal),
+        _execute(goal),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

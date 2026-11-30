@@ -56,6 +56,10 @@ run memory_budget_test
 run migration_test
 # ── secret non-leakage probe ──
 run secret_leakage_probe_test
+# ── input-edge credential redaction: unit, door coverage, and the echo-stub 6-channel probe ──
+run secret_redaction_test
+run door_coverage_test
+run privacy_redaction_probe_test
 # ── A2A trust boundary ──
 run a2a_trust_boundary_test
 # ── OAuth broker (PKCE, loopback) ──
