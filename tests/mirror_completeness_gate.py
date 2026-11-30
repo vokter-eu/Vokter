@@ -41,31 +41,23 @@ os.environ.setdefault("VOKTER_KEY_SOURCE", "file")
 os.environ.setdefault("VOKTER_DESKTOP_DATA", tempfile.mkdtemp(prefix="vokter-mirrorgate-"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "desktop"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
-import orchestrator  # noqa: E402  → bootstrap sideloader: bge-m3 + the default chat model
-import hardware      # noqa: E402  → app/picker side: salamandra + the default chat model
-import hwdetect      # noqa: E402  → CATALOG
+import hwdetect      # noqa: E402  → the mirror SSoT (MIRROR_MODELS, MODEL_ASSETS_BASE) + CATALOG
+import hardware      # noqa: E402  → app/picker consumer (re-exports the SSoT for config_routes)
+import orchestrator  # noqa: E402  → bootstrap consumer (reaches the SSoT lazily via _mirror_ssot)
 
 HEAD_ONLY = os.getenv("MIRROR_GATE_HEAD_ONLY") == "1"
 fails: list[str] = []
 
-# There are TWO MIRROR_MODELS dicts (orchestrator = the bootstrap sideloader; hardware = the
-# app/picker) and TWO MODEL_ASSETS_BASE constants — MODEL_MAINTENANCE §B warns they must stay in
-# sync. They are deliberately NOT identical (bge-m3 lives only in orchestrator, salamandra only in
-# hardware), so the real asset set is their UNION; but any key present in BOTH must AGREE byte-for-
-# byte, or the two code paths would sideload different bytes for the same model.
-if orchestrator.MODEL_ASSETS_BASE != hardware.MODEL_ASSETS_BASE:
-    fails.append(f"MODEL_ASSETS_BASE drift: orchestrator {orchestrator.MODEL_ASSETS_BASE!r} != "
-                 f"hardware {hardware.MODEL_ASSETS_BASE!r}")
-BASE = orchestrator.MODEL_ASSETS_BASE
-
-MIRROR_MODELS: dict = {}
-for src_name, src in (("orchestrator", orchestrator.MIRROR_MODELS), ("hardware", hardware.MIRROR_MODELS)):
-    for name, meta in src.items():
-        prev = MIRROR_MODELS.get(name)
-        if prev and any(prev[k] != meta[k] for k in ("gguf", "sha256", "size")):
-            fails.append(f"{name}: recipe drift between the two MIRROR_MODELS dicts "
-                         f"(gguf/sha256/size differ) — the two sideload paths disagree")
-        MIRROR_MODELS[name] = meta
+# The mirror recipes + host base are a SINGLE SOURCE OF TRUTH in hwdetect. Both consumers must
+# reach THAT object, not a private copy, or a future edit could desync one sideload path: the app
+# (hardware.py) re-exports it, the bootstrap (orchestrator.py) resolves it lazily — assert both are
+# the SAME object before trusting the asset set below.
+MIRROR_MODELS = hwdetect.MIRROR_MODELS
+BASE = hwdetect.MODEL_ASSETS_BASE
+if hardware.MIRROR_MODELS is not MIRROR_MODELS or hardware.MODEL_ASSETS_BASE != BASE:
+    fails.append("hardware.py no longer re-exports the hwdetect mirror SSoT (consumer desynced)")
+if orchestrator._mirror_ssot().MIRROR_MODELS is not MIRROR_MODELS:
+    fails.append("orchestrator._mirror_ssot() no longer resolves to the hwdetect mirror SSoT")
 
 
 def _head(url: str):

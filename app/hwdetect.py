@@ -50,6 +50,126 @@ CATALOG = [
     {"tier": "vision",   "model": "qwen2.5vl:7b",     "size_gb": 6.0,  "source": "registry", "kind": "vision"},
 ]
 VISION_TIER = "vision"
+
+# ── Sovereign mirror: GGUFs we host + sideload (SINGLE SOURCE OF TRUTH) ──────────────────────
+# Defined HERE (stdlib-only) and imported by BOTH consumers so the two sideload paths can never
+# drift to different bytes/templates for the same model: app/hardware.py re-exports these for
+# config_routes' on-demand (picker) sideload; desktop/orchestrator.py imports them LAZILY inside
+# ensure_models/_sideload_streaming (keeping the stdlib-only bootstrap uncoupled from app/ at
+# import time — they are only ever needed at runtime, after Ollama is up).
+MODEL_ASSETS_BASE = os.getenv(
+    "VOKTER_MODEL_ASSETS_BASE",
+    "https://github.com/vokter-eu/Vokter/releases/download/models-v1",
+).rstrip("/")
+
+# qwen3 ChatML+think template (layer-2). Its HASH is pinned by tests/template_pin_test.py: a
+# template that drifts SILENTLY is a PRIVACY defect, not untidiness (qwen3:4b was rejected from the
+# sweep for a template leak). Any change here must be deliberate and re-registered in that test.
+QWEN3_17B_TEMPLATE = """
+{{- $lastUserIdx := -1 -}}
+{{- range $idx, $msg := .Messages -}}
+{{- if eq $msg.Role "user" }}{{ $lastUserIdx = $idx }}{{ end -}}
+{{- end }}
+{{- if or .System .Tools }}<|im_start|>system
+{{ if .System }}
+{{ .System }}
+{{- end }}
+{{- if .Tools }}
+
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{{- range .Tools }}
+{"type": "function", "function": {{ .Function }}}
+{{- end }}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+{{- end -}}
+<|im_end|>
+{{ end }}
+{{- range $i, $_ := .Messages }}
+{{- $last := eq (len (slice $.Messages $i)) 1 -}}
+{{- if eq .Role "user" }}<|im_start|>user
+{{ .Content }}
+{{- if and $.IsThinkSet (eq $i $lastUserIdx) }}
+   {{- if $.Think -}}
+      {{- " "}}/think
+   {{- else -}}
+      {{- " "}}/no_think
+   {{- end -}}
+{{- end }}<|im_end|>
+{{ else if eq .Role "assistant" }}<|im_start|>assistant
+{{ if (and $.IsThinkSet (and .Thinking (or $last (gt $i $lastUserIdx)))) -}}
+<think>{{ .Thinking }}</think>
+{{ end -}}
+{{ if .Content }}{{ .Content }}
+{{- else if .ToolCalls }}<tool_call>
+{{ range .ToolCalls }}{"name": "{{ .Function.Name }}", "arguments": {{ .Function.Arguments }}}
+{{ end }}</tool_call>
+{{- end }}{{ if not $last }}<|im_end|>
+{{ end }}
+{{- else if eq .Role "tool" }}<|im_start|>user
+<tool_response>
+{{ .Content }}
+</tool_response><|im_end|>
+{{ end }}
+{{- if and (ne .Role "assistant") $last }}<|im_start|>assistant
+{{ if and $.IsThinkSet (not $.Think) -}}
+<think>
+
+</think>
+
+{{ end -}}
+{{ end }}
+{{- end }}"""
+
+# Each entry: the GGUF filename on MODEL_ASSETS_BASE + the Ollama import recipe. sha256/size pin
+# OUR hosted copy (verified at sideload). A CATALOG entry with source:"mirror" MUST have a recipe
+# here — enforced by tests/mirror_completeness_gate.py, which also HEADs/hashes every asset.
+MIRROR_MODELS = {
+    # qwen3:1.7b — the Fase-1 DEFAULT chat model (weak+mid tiers), served from OUR release
+    # from day one (sovereign; Apache-2.0 allows redistribution). gguf = the registry Q4_K_M
+    # weights blob verbatim (content-addressed: file sha256 == the blob digest). template and
+    # params replicate the registry recipe EXACTLY (temp 0.6 / top_k 20 / top_p 0.95 /
+    # repeat_penalty 1 / ChatML+think stops) so mirror-served behaves byte-identical to pulled.
+    "qwen3:1.7b": {
+        "gguf":     "qwen3-1.7b-Q4_K_M.gguf",
+        "sha256":   "3d0b790534fe4b79525fc3692950408dca41171676ed7e21db57af5c65ef6ab6",
+        "size":     1359279776,
+        "template": QWEN3_17B_TEMPLATE,
+        "stop":     ["<|im_start|>", "<|im_end|>"],
+        "num_ctx":  8192,
+        "params":   {"temperature": 0.6, "top_k": 20, "top_p": 0.95, "repeat_penalty": 1},
+    },
+
+    # bge-m3 — the multilingual EMBEDDING GGUF (bert arch): passthrough template, NO chat
+    # stop/num_ctx. Provisioned by the bootstrap (orchestrator) at first run, always-on.
+    "bge-m3": {
+        "gguf":     "bge-m3-Q4_K_M.gguf",
+        "sha256":   "6d39681b26c61279ac1f82db35a04a05009e94c415b51c858ff571489a82fc06",
+        "size":     437778496,
+        "template": "{{ .Prompt }}",
+    },
+
+    # salamandra-2b-instruct (BSC, Apache-2.0) — the Catalan pick; ChatML from its tokenizer_config.
+    # Sideloaded ON DEMAND (app/config_routes) when the user selects Catalan, not at boot.
+    "salamandra-2b-instruct": {
+        "gguf": "salamandra-2b-instruct-Q4_K_M.gguf",
+        "sha256": "3984c6f0204a981379aa02ddbe67a7c7ebe6f26c9bc0543832cf77bd2b665a33",
+        "size": 1506089312,
+        "template": "{{- range .Messages }}<|im_start|>{{ .Role }}\n{{ .Content }}<|im_end|>\n{{ end }}<|im_start|>assistant\n",
+        "stop": ["<|im_end|>", "</s>"],
+        "num_ctx": 8192,
+    },
+}
+
 # BALANCED (mid) = llama3.1:8b: NON-SWA, multilingual, and it PASSED the N=5 harness (confab 0/5,
 # no-preamble 0/10, one-language clean — incl. the English→Spanish slip that qwen2.5:7b FAILED 5/5,
 # 2026-09-27). qwen2.5:7b was rejected for that slip; gemma3:4b is out (SWA → ~10 s/msg on weak CPU,
