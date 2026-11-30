@@ -72,8 +72,12 @@ run email_send_test
 run injector_test
 # ── sovereign sideload sha256 (file:// mirror, Ollama API stubbed) ──
 run sideload_test
+# ── mirror-model prompt templates pinned by hash (silent drift = privacy defect) ──
+run template_pin_test
 # ── hardware tier picker ──
 run hwdetect_test
+# ── boot provisioning never pulls the Catalan model (salamandra stays on-demand) ──
+run boot_provisioning_test
 # ── entity layer heuristics (stdlib-only evals, adversarial fixtures) ──
 run entity_link_eval
 run entity_relation_eval

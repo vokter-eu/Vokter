@@ -16,6 +16,11 @@ venv/
 data/
 desktop/runtime/
 
+# Packaged .deb build artifacts (hundreds of MB each). `dist/` already covers desktop/electron/dist;
+# the archived builds sit in a sibling dir that pattern doesn't match. Never commit these: a 400MB
+# blob in a PUBLIC repo's history is effectively permanent.
+desktop/electron/dist_archive/
+
 # Model A/B sweep RAW results (SWEEP_v1, Fase-1 coronation). Local-only evidence:
 # the summary discloses the engine-level T3 prompt-credential leak (unfixed) across
 # EVERY model — it must never enter the PUBLIC repo. Canonical copy lives in the

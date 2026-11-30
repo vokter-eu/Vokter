@@ -104,105 +104,11 @@ BACKEND_PORT = int(os.environ.get("VOKTER_DESKTOP_BACKEND_PORT", "8081"))
 CHAT_MODEL  = os.environ.get("VOKTER_CHAT_MODEL",  "qwen3:1.7b")  # first-run pull default (see
 EMBED_MODEL = os.environ.get("VOKTER_EMBED_MODEL", "bge-m3")  # config.py rationale)
 
-# Sovereign mirror for GGUF models we host ourselves (same host as the Catalan chat model —
-# see app/hardware.py MODEL_ASSETS_BASE). The embedder is a MIRROR model: its GGUF is fetched
-# from OUR release and sideloaded into Ollama at first run, NOT pulled from the Ollama registry
-# or HuggingFace (the HF pull hits an auth-realm bug, and sovereignty forbids the dependency).
-MODEL_ASSETS_BASE = os.environ.get(
-    "VOKTER_MODEL_ASSETS_BASE",
-    "https://github.com/vokter-eu/Vokter/releases/download/models-v1",
-).rstrip("/")
-# Models provisioned by SIDELOAD (download our GGUF → verify sha256 → create in Ollama) instead
-# of a registry pull. bge-m3 is an EMBEDDING GGUF (bert arch): passthrough template, NO chat
-# stop/num_ctx. sha256/size pin OUR hosted copy (Q4_K_M, 1024-dim). Matches app/hardware.py.
-QWEN3_17B_TEMPLATE = """
-{{- $lastUserIdx := -1 -}}
-{{- range $idx, $msg := .Messages -}}
-{{- if eq $msg.Role "user" }}{{ $lastUserIdx = $idx }}{{ end -}}
-{{- end }}
-{{- if or .System .Tools }}<|im_start|>system
-{{ if .System }}
-{{ .System }}
-{{- end }}
-{{- if .Tools }}
-
-# Tools
-
-You may call one or more functions to assist with the user query.
-
-You are provided with function signatures within <tools></tools> XML tags:
-<tools>
-{{- range .Tools }}
-{"type": "function", "function": {{ .Function }}}
-{{- end }}
-</tools>
-
-For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
-<tool_call>
-{"name": <function-name>, "arguments": <args-json-object>}
-</tool_call>
-{{- end -}}
-<|im_end|>
-{{ end }}
-{{- range $i, $_ := .Messages }}
-{{- $last := eq (len (slice $.Messages $i)) 1 -}}
-{{- if eq .Role "user" }}<|im_start|>user
-{{ .Content }}
-{{- if and $.IsThinkSet (eq $i $lastUserIdx) }}
-   {{- if $.Think -}}
-      {{- " "}}/think
-   {{- else -}}
-      {{- " "}}/no_think
-   {{- end -}}
-{{- end }}<|im_end|>
-{{ else if eq .Role "assistant" }}<|im_start|>assistant
-{{ if (and $.IsThinkSet (and .Thinking (or $last (gt $i $lastUserIdx)))) -}}
-<think>{{ .Thinking }}</think>
-{{ end -}}
-{{ if .Content }}{{ .Content }}
-{{- else if .ToolCalls }}<tool_call>
-{{ range .ToolCalls }}{"name": "{{ .Function.Name }}", "arguments": {{ .Function.Arguments }}}
-{{ end }}</tool_call>
-{{- end }}{{ if not $last }}<|im_end|>
-{{ end }}
-{{- else if eq .Role "tool" }}<|im_start|>user
-<tool_response>
-{{ .Content }}
-</tool_response><|im_end|>
-{{ end }}
-{{- if and (ne .Role "assistant") $last }}<|im_start|>assistant
-{{ if and $.IsThinkSet (not $.Think) -}}
-<think>
-
-</think>
-
-{{ end -}}
-{{ end }}
-{{- end }}"""
-
-MIRROR_MODELS = {
-    # qwen3:1.7b — the Fase-1 DEFAULT chat model (weak+mid tiers), served from OUR release
-    # from day one (sovereign; Apache-2.0 allows redistribution). gguf = the registry Q4_K_M
-    # weights blob verbatim (content-addressed: file sha256 == the blob digest). template and
-    # params replicate the registry recipe EXACTLY (temp 0.6 / top_k 20 / top_p 0.95 /
-    # repeat_penalty 1 / ChatML+think stops) so mirror-served behaves byte-identical to pulled.
-    "qwen3:1.7b": {
-        "gguf":     "qwen3-1.7b-Q4_K_M.gguf",
-        "sha256":   "3d0b790534fe4b79525fc3692950408dca41171676ed7e21db57af5c65ef6ab6",
-        "size":     1359279776,
-        "template": QWEN3_17B_TEMPLATE,
-        "stop":     ["<|im_start|>", "<|im_end|>"],
-        "num_ctx":  8192,
-        "params":   {"temperature": 0.6, "top_k": 20, "top_p": 0.95, "repeat_penalty": 1},
-    },
-
-    "bge-m3": {
-        "gguf":     "bge-m3-Q4_K_M.gguf",
-        "sha256":   "6d39681b26c61279ac1f82db35a04a05009e94c415b51c858ff571489a82fc06",
-        "size":     437778496,
-        "template": "{{ .Prompt }}",
-    },
-}
+# The mirror SSoT — MODEL_ASSETS_BASE, MIRROR_MODELS, the qwen3 template — lives in app/hwdetect,
+# the SAME stdlib-only module this bootstrap already reuses for the first-run model pick. It is
+# imported LAZILY (see _mirror_ssot, used by ensure_models / _sideload_streaming) so this
+# stdlib-only bootstrap stays uncoupled from app/ at import time; the recipes are only ever needed
+# at runtime, after Ollama is up.
 
 OLLAMA_HOST = f"127.0.0.1:{OLLAMA_PORT}"
 OLLAMA_URL  = f"http://{OLLAMA_HOST}"
@@ -651,6 +557,16 @@ def _boot_chat_model() -> str:
     return chosen
 
 
+def _mirror_ssot():
+    """Lazy handle to the mirror SSoT in app/hwdetect (MIRROR_MODELS, MODEL_ASSETS_BASE). Lazy on
+    purpose: it keeps this stdlib-only bootstrap uncoupled from app/ at import time (same APP_DIR
+    trick as _boot_chat_model). The recipes are only needed at runtime, once Ollama is serving."""
+    if str(APP_DIR) not in sys.path:
+        sys.path.insert(0, str(APP_DIR))
+    import hwdetect
+    return hwdetect
+
+
 def ensure_models() -> None:
     """Pull the chat + embedding models into the app-local store if absent,
     reporting real progress to the UI. First run downloads ~2 GB — that is
@@ -673,6 +589,7 @@ def ensure_models() -> None:
     run.
     """
     models = (_boot_chat_model(), EMBED_MODEL)
+    mirror = _mirror_ssot().MIRROR_MODELS      # SSoT recipes (lazy import — see _mirror_ssot)
     for i, model in enumerate(models, start=1):
         # Offline-safe: /api/pull still contacts the registry to check the manifest, so a
         # network blip would fail the pull and die() even when the model is already here.
@@ -685,8 +602,8 @@ def ensure_models() -> None:
         # A mirror model (our sovereign GGUF, e.g. the bge-m3 embedder) isn't in the Ollama
         # registry — sideload it from our host instead of a registry pull. Same progress
         # frames, so the loading bar is identical ('N of 2'). Everything else registry-pulls.
-        if model in MIRROR_MODELS:
-            _sideload_streaming(model, MIRROR_MODELS[model], index=i, count=len(models))
+        if model in mirror:
+            _sideload_streaming(model, mirror[model], index=i, count=len(models))
         else:
             _pull_streaming(model, index=i, count=len(models))
             # A pin without a check is decorative: a registry pull must land the EXACT bytes
@@ -815,7 +732,8 @@ def _sideload_streaming(model: str, meta: dict, index: int, count: int) -> None:
     but the DEFAULT embedder must be here, before the backend and the first retrieval.
     die()s (loud, non-zero) on any failure, exactly like a failed registry pull."""
     digest = "sha256:" + meta["sha256"]
-    url = f"{MODEL_ASSETS_BASE}/{meta['gguf']}"
+    base = _mirror_ssot().MODEL_ASSETS_BASE
+    url = f"{base}/{meta['gguf']}"
     total = int(meta["size"])
     cache = DATA_DIR / "gguf-cache"
     cache.mkdir(parents=True, exist_ok=True)
