@@ -14,6 +14,7 @@
       readingImg:"Reading text from image…", readImgDone:"Read text · {n} passages, kept on your disk",
       noReach:"I can't reach your agent. Make sure Vokter is running on this machine, then try again.",
       serverErr:"Something went wrong.", noReachShort:"Couldn't reach your agent",
+      replyInterrupted:"Reply interrupted — unfinished",
       settingsNote:"Everything here stays on your machine. You're in control of all of it.",
       rowDocuments:"Documents", rowEmail:"Email", rowWeb:"Web access", rowTasks:"Scheduled tasks",
       rowVoice:"Voice", rowModel:"Model & tone", rowSafety:"Vokter's rules", rowLanguage:"Language", soon:"Soon",
@@ -127,6 +128,7 @@
       readingImg:"Leyendo el texto de la imagen…", readImgDone:"Texto leído · {n} fragmentos, guardado en tu disco",
       noReach:"No llego a tu agente. Asegúrate de que Vokter está funcionando en esta máquina e inténtalo de nuevo.",
       serverErr:"Algo ha ido mal.", noReachShort:"No llego a tu agente",
+      replyInterrupted:"Respuesta interrumpida — incompleta",
       settingsNote:"Todo lo que hay aquí se queda en tu máquina. Tú controlas todo.",
       rowDocuments:"Documentos", rowEmail:"Correo", rowWeb:"Acceso a la web", rowTasks:"Tareas programadas",
       rowVoice:"Voz", rowModel:"Modelo y tono", rowSafety:"Reglas de Vokter", rowLanguage:"Idioma", soon:"Pronto",
@@ -621,13 +623,34 @@
     say.onclick=()=>speak(text,say);
     mc.appendChild(say);
   }
+  // Truncation sentinel (⟦ … ⟧ at the END of an assistant turn) — the backend's mark, added at PERSIST
+  // time, for a reply that did not finish (Stop or engine error). The renderer turns it into a styled
+  // line instead of showing raw glyphs, so a stopped turn looks the SAME live and after a reload.
+  // STRIP RULE (must match app/chat.py): anchor on the GLYPHS at the END only — never the localized
+  // inner text, never mid-string (a user can paste ⟦ ⟧ and have it quoted back; that isn't a mark).
+  const TRUNC_OPEN='⟦', TRUNC_CLOSE='⟧';
+  function splitTruncation(text){
+    const s=String(text==null?'':text), trimmed=s.replace(/\s+$/,'');
+    if(trimmed.endsWith(TRUNC_CLOSE)){
+      const o=trimmed.lastIndexOf(TRUNC_OPEN);
+      if(o!==-1 && trimmed.indexOf(TRUNC_CLOSE,o)===trimmed.length-1)
+        return {body:trimmed.slice(0,o).replace(/\s+$/,''), truncated:true};
+    }
+    return {body:s, truncated:false};
+  }
+  // Styled "reply interrupted" line (muted divider), from an i18n string — never the raw glyphs.
+  function appendTruncLine(mc){
+    const d=document.createElement('div');d.className='trunc';d.textContent=t('replyInterrupted');mc.appendChild(d);
+  }
   function addAgent(text,sources){
     activate();
     const d=document.createElement('div');d.className='b them';
     const av=document.createElement('span');av.className='av';av.innerHTML=SHIELD;
     const mc=document.createElement('div');mc.className='mc';
-    const p=document.createElement('div');p.className='md';p.innerHTML=mdToHtml(text);mc.appendChild(p);
-    decorateAgent(mc,text,sources);
+    const sp=splitTruncation(text);                              // stored turns may carry the sentinel
+    const p=document.createElement('div');p.className='md';p.innerHTML=mdToHtml(sp.body);mc.appendChild(p);
+    if(sp.truncated) appendTruncLine(mc);
+    decorateAgent(mc,sp.body,sources);
     d.appendChild(av);d.appendChild(mc);
     msgs.appendChild(d);scroll();return d;
   }
@@ -644,7 +667,15 @@
     msgs.appendChild(d);scroll();
     return {
       update(raw){ p.innerHTML=mdToHtml(raw); scroll(); },
-      finalize(text,sources){ p.innerHTML=mdToHtml(text); decorateAgent(mc,text,sources); scroll(); },
+      // `truncated` = caller knows the stream was cut off (the streamed partial carries NO sentinel,
+      // so Stop passes it explicitly); content ending in the sentinel (a reload) is detected too.
+      finalize(text,sources,truncated){
+        const sp=splitTruncation(text);
+        p.innerHTML=mdToHtml(sp.body);
+        if(sp.truncated||truncated) appendTruncLine(mc);
+        decorateAgent(mc,sp.body,sources);
+        scroll();
+      },
     };
   }
   function addThinking(){ activate(); const d=document.createElement('div');d.className='b them thinking';const av=document.createElement('span');av.className='av';av.innerHTML=SHIELD;const mc=document.createElement('div');mc.className='mc';mc.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';d.appendChild(av);d.appendChild(mc);msgs.appendChild(d);scroll();return d; }
@@ -705,8 +736,8 @@
       const ensureBubble=()=>{ if(view===null){ think.remove(); view=addAgentStreaming(); } };
       const unsub=window.vokter.onAskToken(d=>{ ensureBubble(); raw+=(d&&d.text)||''; paint(); });
       const settle=(ok,body)=>{
-        if(_askAborted){                             // Stop clicked: keep what streamed; if nothing did, drop the empty bubble
-          if(view){ view.finalize(raw,[]); } else { think.remove(); }
+        if(_askAborted){                             // Stop clicked: keep what streamed (marked interrupted,
+          if(view){ view.finalize(raw,[],true); } else { think.remove(); }   // matching the persisted turn); drop the empty bubble if nothing streamed
         } else if(ok&&body){
           conversationId=body.conversation_id; ensureBubble();
           view.finalize(body.answer, body.sources);  // authoritative re-render (fixes any partial markdown)
@@ -719,7 +750,7 @@
         settle(status>=200&&status<300, body);
       }catch{
         unsub(); if(raf) cancelAnimationFrame(raf);
-        if(_askAborted){ if(view){ view.finalize(raw,[]); } else { think.remove(); } }
+        if(_askAborted){ if(view){ view.finalize(raw,[],true); } else { think.remove(); } }
         else if(view){ view.finalize(raw||t('noReach'), []); } else { think.remove(); addAgent(t('noReach')); }
       }finally{ setBusy(false); }
       return;
@@ -915,7 +946,7 @@
     let stream=null, rec=null, recChunks=[], ctx=null, analyser=null, buf=null, rafId=0;
     let ambient=0, framesAbove=0, silenceStart=0, spoke=false, listenStart=0;
     let ttsQ=[], ttsBusy=false, curSrc=null, curClipRes=null, curFetch=null, speakStartAt=0;
-    let generating=false, unsubTok=null, bubble=null, ttsText='', ttsCursor=0;
+    let generating=false, unsubTok=null, bubble=null, ttsText='', ttsCursor=0, voiceAborted=false;
 
     function setState(s){
       state=s; view.setAttribute('data-vs',s);
@@ -974,7 +1005,7 @@
 
     // ---- LLM stream → chat bubble + sentence→TTS ----
     async function think(text){
-      generating=true; ttsText=''; ttsCursor=0; bubble=null;
+      generating=true; ttsText=''; ttsCursor=0; bubble=null; voiceAborted=false;
       const ensure=()=>{ if(!bubble) bubble=addAgentStreaming(); };
       if(window.vokter && window.vokter.askStream && window.vokter.onAskToken){
         unsubTok=window.vokter.onAskToken(d=>{ ensure(); ttsText+=(d&&d.text)||''; bubble.update(ttsText); flush(false); });
@@ -984,7 +1015,7 @@
           if(status>=200&&status<300&&body){ conversationId=body.conversation_id; ensure();
             ttsText=body.answer||ttsText;                        // authoritative answer drives TTS (tokens may not stream)
             bubble.finalize(body.answer, body.sources); }
-          else if(bubble){ bubble.finalize(ttsText||t('serverErr'),[]); }
+          else if(bubble){ bubble.finalize(ttsText||t('serverErr'),[], voiceAborted&&!!ttsText); }  // barge-in stop → mark the partial interrupted, like the persisted turn
         }catch{ if(unsubTok){ unsubTok(); unsubTok=null; } if(bubble) bubble.finalize(ttsText||t('noReach'),[]); }
       } else {                                                    // plain browser: non-streaming, speak the whole reply
         try{ const r=await askBackend({question:text,conversation_id:conversationId}); const j=await r.json();
@@ -1033,6 +1064,7 @@
     function maybeResume(){ if(active && state!=='listening' && !generating && !ttsBusy && ttsQ.length===0) startListening(); }
 
     function bargeIn(){                                           // user talks over Vokter → stop + listen
+      voiceAborted=true;                                          // mark: the partial was interrupted, not finished
       ttsQ=[];
       if(curSrc){ try{ curSrc.stop(); }catch{} curSrc=null; }
       if(curFetch){ try{ curFetch.abort(); }catch{} curFetch=null; }
