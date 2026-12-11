@@ -17,6 +17,8 @@
 #     GGUF at MODEL_ASSETS_BASE to prove the host actually serves what CATALOG/MIRROR_MODELS
 #     promise. Needs outbound HTTPS → not hermetic. RUN IT before cutting a release or shipping
 #     a model remap (a missing asset 404s a fresh install but is invisible to the suite below).
+#   * core_memory_turn_gate.py — PRE-RELEASE gate: the PIPELINE arm is hermetic, but the GENERATION
+#     arm (A/B chat-model x depth) needs a live Ollama; run before a release / any chat-model swap.
 # See .github/workflows/README.md for the full honesty map.
 set -u
 cd "$(dirname "$0")/.."
