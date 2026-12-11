@@ -175,6 +175,98 @@ def _save_turn(conv_id: str, question: str, answer: str, human: bool) -> None:
         db.commit()
 
 
+# Truncation sentinel for a persisted assistant turn whose stream did NOT finish — the user hit Stop,
+# or the engine dropped mid-reply. We persist the partial (the text the user stopped to read) so screen
+# and memory agree, but MARKED, so the model reads its own cut-off turn as incomplete, not as a finished
+# assertion it must defend. Wording is NEUTRAL (true whether the user stopped it OR the engine failed) —
+# it attributes NO cause, because the same marker is written on an engine error, where "the user stopped
+# it" would be a falsehood planted exactly where the model reads as fact.
+#   STRIP RULE (for any future UI that re-renders a turn from the DB): anchor on the SENTINEL GLYPHS ONLY
+#   (_TRUNC_OPEN/_TRUNC_CLOSE) and ONLY at the END of an assistant turn. Do NOT match the inner text — it
+#   is rendered in the user's language (every language would need a pattern), and "no model emits these
+#   glyphs in prose" covers the model, not the user: someone can paste ⟦…⟧ into chat and have it quoted
+#   back. Glyphs-at-end-of-assistant-turn is the only thing that identifies a real truncation mark.
+_TRUNC_OPEN, _TRUNC_CLOSE = "⟦", "⟧"          # ⟦ … ⟧
+
+
+def _truncation_marker(es: bool) -> str:
+    inner = "interrumpido — esta respuesta no terminó" if es else "interrupted — this reply did not finish"
+    return f"{_TRUNC_OPEN}{inner}{_TRUNC_CLOSE}"
+
+
+def _save_user_turn(conv_id: str, question: str, human: bool) -> None:
+    """Persist the USER's turn the moment Vokter accepts the message — BEFORE generation — so the
+    question survives however the stream ends (Stop → CancelledError, disconnect → GeneratorExit,
+    engine error, or success). Decoupled from the answer: the old combined _save_turn ran only on
+    normal completion, so a stopped stream dropped the user's own words. See
+    tests/stream_turn_persistence_test.py and docs §C2a (ownership stamping is unchanged)."""
+    now = time.time()
+    with closing(get_db()) as db:
+        db.execute(
+            "INSERT INTO conversations(conv_id, role, content, ts, human_owned) VALUES(?,?,?,?,?)",
+            (conv_id, "user", question, now, 1 if human else 0),   # C2a: stamp ownership at creation
+        )
+        db.commit()
+
+
+def _save_assistant_turn(conv_id: str, answer: str, human: bool, *,
+                         truncated: bool = False, es: bool = False) -> None:
+    """Persist the ASSISTANT's turn — on normal completion (truncated=False) or when the stream was cut
+    off (truncated=True → append the neutral truncation marker so the payload reads as an unfinished
+    reply). Paired with _save_user_turn: the user row is written up front, this writes the answer row."""
+    content = answer if not truncated else (answer.rstrip() + "\n\n" + _truncation_marker(es))
+    now = time.time()
+    with closing(get_db()) as db:
+        db.execute(
+            "INSERT INTO conversations(conv_id, role, content, ts, human_owned) VALUES(?,?,?,?,?)",
+            (conv_id, "assistant", content, now, 1 if human else 0),
+        )
+        db.commit()
+
+
+async def _stream_and_persist(req: ChatRequest, conv_id: str, save_q: str, human: bool, *,
+                              sources: list, memory_withheld: bool, es: bool,
+                              sec_classes=None, rlang=None, log_label: str = "chat"):
+    """Shared SSE generator for the chat AND vision stream paths (two near-identical generators folded
+    into one, so the vision path can't quietly miss the persistence fix). Persists the USER turn up
+    front, streams tokens, and in a FINALLY persists the ASSISTANT turn EXACTLY once — unmarked on
+    normal completion, or marked-truncated if the stream was cut off.
+
+    CancelledError (Stop) and GeneratorExit (aclose on disconnect) both inherit from BaseException, so
+    `except Exception` never swallows them: they skip the error frame, reach the finally (which persists
+    the partial), and re-propagate so httpx/the ASGI server unwind cleanly — the same unwind the old
+    `except CancelledError: raise` gave, now WITH the turn saved. The finally does a sync DB write only
+    (no await/yield), so it is safe to run during cancellation/close."""
+    _save_user_turn(conv_id, save_q, human)
+    parts: list[str] = []
+    saved = False
+    try:
+        async for delta in get_engine().chat_stream(req):
+            parts.append(delta)
+            yield _sse({"type": "token", "text": delta})
+        full = "".join(parts)
+        if sec_classes:                              # text path only; vision passes none (no notice)
+            _n = _notice_once(conv_id, sec_classes, rlang)
+            if _n:
+                full += "\n\n" + _n
+                yield _sse({"type": "token", "text": "\n\n" + _n})
+        _save_assistant_turn(conv_id, full, human)
+        saved = True
+        yield _sse({"type": "done", "answer": full, "sources": sources,
+                    "conversation_id": conv_id, "memory_withheld": memory_withheld})
+    except HTTPException as e:
+        # Model missing / engine returned non-200. Tell the client; the finally still persists any
+        # partial that streamed (usually none here — the error precedes the first token).
+        yield _sse({"type": "error", "detail": str(e.detail)})
+    except Exception:
+        # Engine dropped mid-stream (ConnectError etc.). Clean error frame; finally saves the partial.
+        log.exception(f"[{log_label}] streaming generation failed")
+        yield _sse({"type": "error", "detail": "engine error"})
+    finally:
+        if not saved and parts:
+            _save_assistant_turn(conv_id, "".join(parts), human, truncated=True, es=es)
+
+
 def _canned(q: "Question", conv_id: str, answer: str, human: bool):
     """Return a fixed answer in the shape the caller asked for (SSE if stream, else JSON), and
     persist the turn. Used for the no-VLM decline / OCR-fallback replies — no model runs."""
@@ -243,29 +335,18 @@ async def _answer_about_image(q: "Question", human: bool):
     req = ChatRequest(messages=messages, model=model, context_size=8192, timeout=600)
 
     if q.stream:
-        async def gen():
-            parts: list[str] = []
-            try:
-                async for delta in get_engine().chat_stream(req):
-                    parts.append(delta)
-                    yield _sse({"type": "token", "text": delta})
-            except asyncio.CancelledError:
-                raise
-            except HTTPException as e:
-                yield _sse({"type": "error", "detail": str(e.detail)})
-                return
-            except Exception:
-                log.exception("[vision] streaming generation failed")
-                yield _sse({"type": "error", "detail": "engine error"})
-                return
-            full = "".join(parts)
-            _save_turn(conv_id, save_q, full, human)
-            yield _sse({"type": "done", "answer": full, "sources": [],
-                        "conversation_id": conv_id, "memory_withheld": memory_withheld})
-        return StreamingResponse(gen(), media_type="text/event-stream")
+        # Same shared generator as the text path (so the vision path gets the identical
+        # persist-user-turn / keep-marked-partial fix). No document RAG / no redaction notice here →
+        # sources=[] and sec_classes=None.
+        return StreamingResponse(
+            _stream_and_persist(req, conv_id, save_q, human,
+                                sources=[], memory_withheld=memory_withheld, es=es,
+                                log_label="vision"),
+            media_type="text/event-stream")
 
+    _save_user_turn(conv_id, save_q, human)
     answer = await get_engine().chat(req)
-    _save_turn(conv_id, save_q, answer, human)
+    _save_assistant_turn(conv_id, answer, human)
     return {"answer": answer, "sources": [], "conversation_id": conv_id,
             "memory_withheld": memory_withheld}
 
@@ -388,52 +469,30 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
     )
 
     if q.stream:
-        # Stream the generation as SSE. The system prompt (with personal memory, if this
-        # is the human session) is ALREADY assembled above — memory injection is a
-        # pre-model step, so it rides the streamed reply exactly as it did the JSON one.
-        # Sources + memory_withheld are known before a token is generated; they travel in
-        # the final `done` frame after the text, per the request.
-        async def gen():
-            parts: list[str] = []
-            try:
-                async for delta in get_engine().chat_stream(ChatRequest(
-                        messages=messages, model=model, context_size=8192, timeout=300)):
-                    parts.append(delta)
-                    yield _sse({"type": "token", "text": delta})
-            except HTTPException as e:
-                # Model missing / engine returned non-200: tell the client and stop.
-                # Nothing is saved — a failed generation never happened.
-                yield _sse({"type": "error", "detail": str(e.detail)})
-                return
-            except asyncio.CancelledError:
-                # Client hung up mid-stream. Deliberate trade-off (v1): discard the partial
-                # turn rather than persist a truncated answer into history. Re-raise so the
-                # httpx stream and the ASGI server unwind cleanly.
-                raise
-            except Exception:
-                # Engine unreachable (e.g. a bad engine_url, Ollama down): httpx raises
-                # ConnectError etc. Emit a clean error frame instead of tearing the stream.
-                log.exception("[chat] streaming generation failed")
-                yield _sse({"type": "error", "detail": "engine error"})
-                return
-            full = "".join(parts)
-            _n = _notice_once(conv_id, _sec_classes, _rlang)
-            if _n:
-                yield _sse({"type": "token", "text": "\n\n" + _n})
-                full += "\n\n" + _n
-            _save_turn(conv_id, q.question, full, human)
-            yield _sse({"type": "done", "answer": full, "sources": sources,
-                        "conversation_id": conv_id, "memory_withheld": memory_withheld})
-        return StreamingResponse(gen(), media_type="text/event-stream")
+        # Stream the generation as SSE via the shared generator. The system prompt (with personal
+        # memory, if this is the human session) is ALREADY assembled above — memory injection is a
+        # pre-model step, so it rides the streamed reply exactly as it did the JSON one. Sources +
+        # memory_withheld are known before a token is generated; they travel in the final `done`
+        # frame. The user turn is persisted up front and a stopped/errored stream keeps the partial
+        # (marked truncated) — see _stream_and_persist.
+        return StreamingResponse(
+            _stream_and_persist(
+                ChatRequest(messages=messages, model=model, context_size=8192, timeout=300),
+                conv_id, q.question, human,
+                sources=sources, memory_withheld=memory_withheld,
+                es=_reply_es(q.question), sec_classes=_sec_classes, rlang=_rlang, log_label="chat"),
+            media_type="text/event-stream")
 
+    # Non-stream (plain-fetch / peer / MCP). Persist the user turn BEFORE the engine call so the
+    # question survives even if the engine raises (previously nothing was saved on an engine error).
+    _save_user_turn(conv_id, q.question, human)
     answer = await get_engine().chat(ChatRequest(
         messages=messages, model=model, context_size=8192, timeout=300,
     ))
-
     _n = _notice_once(conv_id, _sec_classes, _rlang)
     if _n:
         answer += "\n\n" + _n
-    _save_turn(conv_id, q.question, answer, human)
+    _save_assistant_turn(conv_id, answer, human)
 
     return {"answer": answer, "sources": sources, "conversation_id": conv_id,
             "memory_withheld": memory_withheld}

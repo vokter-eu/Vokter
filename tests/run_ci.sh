@@ -51,6 +51,8 @@ run boot_no_beacon_test
 # ── P2 personal-memory gate + conversation gate + budget cap ──
 run memory_gate_test
 run conversation_gate_test
+# ── a stopped/errored stream must still persist the user's turn (selective-forgetting gate) ──
+run stream_turn_persistence_test
 run memory_budget_test
 # ── DB migration on a keyed SQLCipher fixture (Ollama stubbed) ──
 run migration_test
