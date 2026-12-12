@@ -38,6 +38,7 @@ from config_routes import router as config_router
 from hardware import router as hardware_router
 from safety import router as safety_router
 from memory_routes import router as memory_router
+from conversation_routes import router as conversation_router
 from agent_routes import router as agent_router
 import memory
 from negotiation_routes import router as negotiation_router
@@ -153,6 +154,7 @@ app.include_router(config_router)
 app.include_router(hardware_router)
 app.include_router(safety_router)
 app.include_router(memory_router)
+app.include_router(conversation_router)
 app.include_router(agent_router)
 app.include_router(negotiation_router)
 app.include_router(a2a_router)
