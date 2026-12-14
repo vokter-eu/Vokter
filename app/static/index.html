@@ -45,6 +45,16 @@
   .side-chats{flex:1 1 auto;min-height:0;overflow-y:auto;padding-top:22px}
   .side-sec{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--grey2);padding:0 9px 9px}
   .side-empty{font-size:13px;color:var(--grey2);padding:5px 9px;line-height:1.5}
+  .side-error{font-size:13px;color:var(--grey);padding:5px 9px;line-height:1.5;border-left:2px solid var(--green)}
+  .side-chatitem{display:flex;align-items:center;border-radius:var(--r-sm);transition:background .12s}
+  .side-chatitem:hover{background:var(--cream2)}
+  .side-chatitem.on{background:var(--cream2)}
+  .side-chatitem .sci-open{flex:1 1 auto;min-width:0;text-align:left;background:none;border:0;cursor:pointer;padding:7px 9px;font-family:inherit;color:inherit}
+  .side-chatitem .sci-title{font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .side-chatitem .sci-meta{font-size:11px;color:var(--grey2);margin-top:1px}
+  .side-chatitem .sci-del{flex:0 0 auto;background:none;border:0;cursor:pointer;color:var(--grey2);font-size:17px;line-height:1;padding:4px 9px;opacity:0;transition:opacity .12s,color .12s}
+  .side-chatitem:hover .sci-del{opacity:1}
+  .side-chatitem .sci-del:hover{color:var(--green)}
   .side-foot{border-top:1px solid var(--sand);padding-top:10px;margin-top:10px;display:flex;flex-direction:column;gap:1px}
   .navbtn{display:flex;align-items:center;gap:11px;width:100%;cursor:pointer;background:none;border:none;border-radius:var(--r-sm);padding:9px 9px;color:var(--ink);font-family:inherit;font-size:14px;text-align:left;transition:background .12s,color .12s}
   .navbtn:hover{background:var(--tint)}
@@ -85,6 +95,7 @@
   .them .sources{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
   .them .src{font-family:var(--mono);font-size:11px;letter-spacing:-.01em;color:var(--green);background:var(--cream2);border:1px solid var(--sand);border-radius:var(--r-sm);padding:3px 8px}
   .them .trunc{margin-top:10px;padding-top:8px;border-top:1px solid var(--sand);color:var(--grey);font-size:12px;font-style:italic;opacity:.85}
+  .sysnote{align-self:center;max-width:90%;margin:6px 0;padding:7px 12px;border:1px solid var(--sand);border-radius:var(--r-sm);background:var(--cream2);color:var(--grey);font-size:12.5px;text-align:center}
   .them .say{margin-top:12px;background:none;border:none;cursor:pointer;color:var(--grey);display:inline-flex;align-items:center;gap:6px;font-family:inherit;font-size:12.5px;font-weight:500;padding:3px 0;transition:color .15s}
   .them .say:hover{color:var(--green)}
   .them .say.say-on{color:var(--green)}   /* active: generating or playing → instant visual cue */

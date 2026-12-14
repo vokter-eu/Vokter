@@ -55,6 +55,10 @@ run memory_gate_test
 run conversation_gate_test
 # ── a stopped/errored stream must still persist the user's turn (selective-forgetting gate) ──
 run stream_turn_persistence_test
+# ── oracle-safe "history unreadable" signal (SPEC §4 silence fix) ──
+run history_silence_test
+# ── conversation list/resume/delete: human-gated, oracle-safe, facts-survive-delete, error≠empty ──
+run conversation_list_test
 run memory_budget_test
 # ── DB migration on a keyed SQLCipher fixture (Ollama stubbed) ──
 run migration_test

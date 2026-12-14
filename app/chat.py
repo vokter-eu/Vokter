@@ -160,6 +160,39 @@ def _load_history(conv_id: str, limit: int, human: bool) -> list[dict]:
     return [{"role": r[0], "content": r[1]} for r in reversed(rows)]
 
 
+def _history_for_human(conv_id: str, limit: int, human: bool):
+    """Load the caller's conversation history AND decide the oracle-safe `history_withheld` signal.
+    Returns (history_rows, withheld).
+
+    The SILENCE fix (SPEC §4): `memory_withheld` surfaces lost FACTS but nothing surfaced lost HISTORY,
+    so a conversation that read back empty-when-it-shouldn't looked like normal behaviour. `withheld`
+    makes that VISIBLE — but ONLY for the AUTHENTICATED human session (human=True), and only when the
+    history is present-but-unreadable: the DB read failed, OR 0 rows came back while the conversation
+    actually holds rows.
+
+    ORACLE-SAFE (load-bearing, preserves C2a — see conversation_gate_test): a non-human caller ALWAYS
+    gets withheld=False. It never runs the presence check, so it never learns whether the human's rows
+    exist — the "exists-but-forbidden" oracle that `human_owned` closes is NOT rebuilt. Genuinely-empty
+    (a brand-new conv with no rows at all) → withheld=False, so there is no false alarm."""
+    try:
+        history = _load_history(conv_id, limit, human)
+    except Exception:
+        log.exception("[history] load failed")
+        return [], bool(human)          # human: tell them; peer: stay silent (no oracle)
+    if not human or history:
+        return history, False
+    # Authenticated human, empty read: a brand-new conv, or present-but-unreadable? Count ANY rows for
+    # this conv_id. Runs ONLY for the human (guarded above), so the count never leaks to a peer.
+    try:
+        with closing(get_db()) as db:
+            n = db.execute("SELECT COUNT(*) FROM conversations WHERE conv_id=?",
+                           (conv_id,)).fetchone()[0]
+    except Exception:
+        log.exception("[history] presence count failed")
+        return history, True
+    return history, n > 0
+
+
 def _save_turn(conv_id: str, question: str, answer: str, human: bool) -> None:
     now = time.time()
     owned = 1 if human else 0          # C2a: stamp the ownership class at creation
@@ -226,6 +259,7 @@ def _save_assistant_turn(conv_id: str, answer: str, human: bool, *,
 
 async def _stream_and_persist(req: ChatRequest, conv_id: str, save_q: str, human: bool, *,
                               sources: list, memory_withheld: bool, es: bool,
+                              history_withheld: bool = False,
                               sec_classes=None, rlang=None, log_label: str = "chat"):
     """Shared SSE generator for the chat AND vision stream paths (two near-identical generators folded
     into one, so the vision path can't quietly miss the persistence fix). Persists the USER turn up
@@ -253,7 +287,8 @@ async def _stream_and_persist(req: ChatRequest, conv_id: str, save_q: str, human
         _save_assistant_turn(conv_id, full, human)
         saved = True
         yield _sse({"type": "done", "answer": full, "sources": sources,
-                    "conversation_id": conv_id, "memory_withheld": memory_withheld})
+                    "conversation_id": conv_id, "memory_withheld": memory_withheld,
+                    "history_withheld": history_withheld})
     except HTTPException as e:
         # Model missing / engine returned non-200. Tell the client; the finally still persists any
         # partial that streamed (usually none here — the error precedes the first token).
@@ -275,9 +310,10 @@ def _canned(q: "Question", conv_id: str, answer: str, human: bool):
         async def gen_canned():
             yield _sse({"type": "token", "text": answer})
             yield _sse({"type": "done", "answer": answer, "sources": [],
-                        "conversation_id": conv_id, "memory_withheld": False})
+                        "conversation_id": conv_id, "memory_withheld": False,
+                        "history_withheld": False})
         return StreamingResponse(gen_canned(), media_type="text/event-stream")
-    return {"answer": answer, "sources": [], "conversation_id": conv_id}
+    return {"answer": answer, "sources": [], "conversation_id": conv_id, "history_withheld": False}
 
 
 async def _answer_about_image(q: "Question", human: bool):
@@ -320,7 +356,7 @@ async def _answer_about_image(q: "Question", human: bool):
     # inside build_chat_system); the image + question ride the user turn. No document RAG here.
     cfg = get_config()
     system  = await build_chat_system(cfg, human, q.question)
-    history = _load_history(conv_id, int(cfg.get("max_history") or MAX_HISTORY), human)
+    history, history_withheld = _history_for_human(conv_id, int(cfg.get("max_history") or MAX_HISTORY), human)
     prompt  = (q.question or "").strip() or (
         "¿Qué hay en esta imagen? Descríbela." if es else "What's in this image? Describe it.")
     b64 = base64.b64encode(raw).decode()
@@ -340,7 +376,8 @@ async def _answer_about_image(q: "Question", human: bool):
         # sources=[] and sec_classes=None.
         return StreamingResponse(
             _stream_and_persist(req, conv_id, save_q, human,
-                                sources=[], memory_withheld=memory_withheld, es=es,
+                                sources=[], memory_withheld=memory_withheld,
+                                history_withheld=history_withheld, es=es,
                                 log_label="vision"),
             media_type="text/event-stream")
 
@@ -348,7 +385,7 @@ async def _answer_about_image(q: "Question", human: bool):
     answer = await get_engine().chat(req)
     _save_assistant_turn(conv_id, answer, human)
     return {"answer": answer, "sources": [], "conversation_id": conv_id,
-            "memory_withheld": memory_withheld}
+            "memory_withheld": memory_withheld, "history_withheld": history_withheld}
 
 
 @router.post("/api/ask")
@@ -434,7 +471,7 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
     # (core facts + relevant facts), not dumped whole.
     system  = await build_chat_system(cfg, human, q.question)
     conv_id = q.conversation_id or str(uuid.uuid4())
-    history = _load_history(conv_id, max_history, human)
+    history, history_withheld = _history_for_human(conv_id, max_history, human)
 
     # Fail-closed VISIBLE: if a caller was denied memory while facts DO exist, leave a
     # trace (log here, `memory_withheld` in the response so the UI can say so) — a Vokter
@@ -479,7 +516,7 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
             _stream_and_persist(
                 ChatRequest(messages=messages, model=model, context_size=8192, timeout=300),
                 conv_id, q.question, human,
-                sources=sources, memory_withheld=memory_withheld,
+                sources=sources, memory_withheld=memory_withheld, history_withheld=history_withheld,
                 es=_reply_es(q.question), sec_classes=_sec_classes, rlang=_rlang, log_label="chat"),
             media_type="text/event-stream")
 
@@ -495,4 +532,4 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
     _save_assistant_turn(conv_id, answer, human)
 
     return {"answer": answer, "sources": sources, "conversation_id": conv_id,
-            "memory_withheld": memory_withheld}
+            "memory_withheld": memory_withheld, "history_withheld": history_withheld}

@@ -15,6 +15,7 @@
       noReach:"I can't reach your agent. Make sure Vokter is running on this machine, then try again.",
       serverErr:"Something went wrong.", noReachShort:"Couldn't reach your agent",
       replyInterrupted:"Reply interrupted — unfinished",
+      historyUnavailable:"I couldn’t read this conversation’s earlier messages — nothing has been deleted.",
       settingsNote:"Everything here stays on your machine. You're in control of all of it.",
       rowDocuments:"Documents", rowEmail:"Email", rowWeb:"Web access", rowTasks:"Scheduled tasks",
       rowVoice:"Voice", rowModel:"Model & tone", rowSafety:"Vokter's rules", rowLanguage:"Language", soon:"Soon",
@@ -113,6 +114,10 @@
       advEngineBad:"Must be an http(s) URL, or empty for the bundled engine.",
       newChat:"New chat", theme:"Theme", themeAria:"Toggle light or dark theme", menu:"Menu", themeLight:"Light", themeDark:"Dark",
       chatsLabel:"Chats", noChats:"No conversations yet",
+      convListError:"Couldn’t load your conversations — nothing has been deleted. Try again.",
+      delConv:"Delete conversation",
+      delConvConfirm:"Delete this conversation? Its messages are removed. Facts Vokter remembered (names, preferences) stay — manage them in Settings → Memory.",
+      tNow:"just now", tMin:"{n}m ago", tHour:"{n}h ago", tDay:"{n}d ago",
       lgnTitle:"Confirm sign-in", lgnVerifiedSite:"Verified site", lgnVerifiedNote:"Read from the browser after the page loaded — not what was typed or claimed.", lgnVerifiedNoteOauth:"You'll sign in on the provider's own page, in your browser — check the address bar there.", lgnSignInAs:"Sign in as", lgnProvider:"Sign-in provider", lgnScopes:"Access requested", lgnOauthReassure:"Revocable access — Vokter stores a token you can revoke anytime, never a password.", lgnPasswordNote:"Your saved password is typed directly into this site. Vokter never sees it, stores it, or sends it to the model.", lgnWrongSite:"Not the site you meant? Cancel — nothing is sent.", lgnConfirm:"Sign in", lgnCancel:"Cancel", lgnDone:"Signed in.", lgnFailed:"Sign-in didn't complete.", lgnUnavailable:"Sign-in is only available in the Vokter desktop app.", lgnModeOauth:"secure sign-in, no password stored", lgnModePassword:"password sign-in", lgnCmdHelp:"To sign in to a site, type `/login <site>` — e.g. `/login github`. You'll see exactly what you're authorizing before anything happens. Sites set up for sign-in:", lgnNoSites:"No sites are set up for sign-in yet.", lgnCmdDone:"Signed in to {site}.", lgnCmdCancelled:"Sign-in cancelled — nothing was sent.", lgnCmdUnknown:"No sign-in is set up for \"{site}\". Type `/login` to see available sites.", lgnCmdNotReady:"Sign-in isn't available on this install yet.", lgnCmdFailed:"Couldn't sign in to {site}.",
       payTitle:"Confirm payment", payVerifiedPayee:"Paying", payVerifiedNote:"You typed this address — check the domain is who you mean to pay.", payUnverifiableNote:"Destination not verifiable — you're trusting the agent's claim of who you're paying.", payAmount:"Amount", paySats:"{n} sats", payWalletNote:"Your own wallet opens to confirm and sign — Vokter never holds your funds or keys. Lightning payments are irreversible.", payWalletNoteCrypto:"Your own wallet opens to confirm and sign — Vokter never holds your funds or keys. Crypto payments are irreversible.", payConfirmBtn:"Open wallet to pay", payScanNote:"You'll scan this with your own wallet and confirm the destination there, on your device.", payHandoffTitle:"Scan to pay", payHandoffScan:"Scan this QR with your wallet, or", payOpenWallet:"Open in wallet", payHandoffDoneBtn:"Done", payHandoffNote:"Your wallet shows the real destination — confirm it there. Vokter never holds your funds or keys.", payCmdUsage:"To pay, type `/pay <lightning-address> <amount>` — e.g. `/pay alice@getalby.com 1000`.", payDone:"Opened your wallet to pay {domain}.", payCancelled:"Payment cancelled — nothing was sent.", payRejected:"Refused: the invoice didn't match the amount and payee you confirmed — nothing was sent.", payCeiling:"Refused: that would exceed a spending limit.", payNotReady:"Payment isn't available on this install yet.", payFailed:"Couldn't prepare the payment.", payUnavailable:"Payment is only available in the Vokter desktop app."
     },
@@ -129,6 +134,7 @@
       noReach:"No llego a tu agente. Asegúrate de que Vokter está funcionando en esta máquina e inténtalo de nuevo.",
       serverErr:"Algo ha ido mal.", noReachShort:"No llego a tu agente",
       replyInterrupted:"Respuesta interrumpida — incompleta",
+      historyUnavailable:"No pude leer los mensajes anteriores de esta conversación — no se ha borrado nada.",
       settingsNote:"Todo lo que hay aquí se queda en tu máquina. Tú controlas todo.",
       rowDocuments:"Documentos", rowEmail:"Correo", rowWeb:"Acceso a la web", rowTasks:"Tareas programadas",
       rowVoice:"Voz", rowModel:"Modelo y tono", rowSafety:"Reglas de Vokter", rowLanguage:"Idioma", soon:"Pronto",
@@ -227,6 +233,10 @@
       advEngineBad:"Debe ser una URL http(s), o vacío para el motor empaquetado.",
       newChat:"Nuevo chat", theme:"Tema", themeAria:"Cambiar tema claro u oscuro", menu:"Menú", themeLight:"Claro", themeDark:"Oscuro",
       chatsLabel:"Chats", noChats:"Aún no hay conversaciones",
+      convListError:"No pude cargar tus conversaciones — no se ha borrado nada. Reinténtalo.",
+      delConv:"Borrar conversación",
+      delConvConfirm:"¿Borrar esta conversación? Se eliminan sus mensajes. Los datos que Vokter recordó (nombres, preferencias) se quedan — gestiónalos en Ajustes → Memoria.",
+      tNow:"ahora", tMin:"hace {n}m", tHour:"hace {n}h", tDay:"hace {n}d",
       lgnTitle:"Confirmar inicio de sesión", lgnVerifiedSite:"Sitio verificado", lgnVerifiedNote:"Leído del navegador tras cargar la página — no lo que se escribió o se afirmó.", lgnVerifiedNoteOauth:"Iniciarás sesión en la página del proveedor, en tu navegador — comprueba la barra de direcciones allí.", lgnSignInAs:"Iniciar sesión como", lgnProvider:"Proveedor de acceso", lgnScopes:"Acceso solicitado", lgnOauthReassure:"Acceso revocable — Vokter guarda un token que puedes revocar cuando quieras, nunca una contraseña.", lgnPasswordNote:"Tu contraseña guardada se escribe directamente en este sitio. Vokter nunca la ve, ni la guarda, ni la envía al modelo.", lgnWrongSite:"¿No es el sitio que querías? Cancela — no se envía nada.", lgnConfirm:"Iniciar sesión", lgnCancel:"Cancelar", lgnDone:"Sesión iniciada.", lgnFailed:"No se pudo iniciar sesión.", lgnUnavailable:"El inicio de sesión solo está disponible en la app de escritorio de Vokter.", lgnModeOauth:"inicio seguro, sin guardar contraseña", lgnModePassword:"inicio con contraseña", lgnCmdHelp:"Para iniciar sesión en un sitio, escribe `/login <sitio>` — p. ej. `/login github`. Verás exactamente qué autorizas antes de que ocurra nada. Sitios configurados para iniciar sesión:", lgnNoSites:"Aún no hay sitios configurados para iniciar sesión.", lgnCmdDone:"Sesión iniciada en {site}.", lgnCmdCancelled:"Inicio de sesión cancelado — no se envió nada.", lgnCmdUnknown:"No hay inicio de sesión configurado para «{site}». Escribe `/login` para ver los sitios disponibles.", lgnCmdNotReady:"El inicio de sesión aún no está disponible en esta instalación.", lgnCmdFailed:"No se pudo iniciar sesión en {site}.",
       payTitle:"Confirmar pago", payVerifiedPayee:"Pagando a", payVerifiedNote:"Tú escribiste esta dirección — comprueba que el dominio es a quien quieres pagar.", payUnverifiableNote:"Destino no verificable — estás confiando en quién dice el agente que pagas.", payAmount:"Importe", paySats:"{n} sats", payWalletNote:"Se abre tu propia cartera para confirmar y firmar — Vokter nunca guarda tus fondos ni claves. Los pagos Lightning son irreversibles.", payConfirmBtn:"Abrir cartera para pagar", payScanNote:"Lo escanearás con tu propia cartera y confirmarás el destino allí, en tu dispositivo.", payHandoffTitle:"Escanea para pagar", payHandoffScan:"Escanea este QR con tu cartera, o", payOpenWallet:"Abrir en la cartera", payHandoffDoneBtn:"Hecho", payHandoffNote:"Tu cartera muestra el destino real — confírmalo allí. Vokter nunca guarda tus fondos ni claves.", payCmdUsage:"Para pagar, escribe `/pay <dirección-lightning> <importe>` — p. ej. `/pay alice@getalby.com 1000`.", payDone:"Abrí tu cartera para pagar a {domain}.", payCancelled:"Pago cancelado — no se envió nada.", payRejected:"Rechazado: la factura no coincidía con el importe y el destinatario que confirmaste — no se envió nada.", payCeiling:"Rechazado: superaría un límite de gasto.", payNotReady:"El pago aún no está disponible en esta instalación.", payFailed:"No se pudo preparar el pago.", payUnavailable:"El pago solo está disponible en la app de escritorio de Vokter.", payWalletNoteCrypto:"Se abre tu propia cartera para confirmar y firmar — Vokter nunca guarda tus fondos ni claves. Los pagos cripto son irreversibles."
     }
@@ -642,6 +652,13 @@
   function appendTruncLine(mc){
     const d=document.createElement('div');d.className='trunc';d.textContent=t('replyInterrupted');mc.appendChild(d);
   }
+  // The oracle-safe history-unavailable signal (SPEC §4). Makes the backend's `history_withheld` flag
+  // VISIBLE: a muted system line so an empty-when-it-shouldn't-be conversation never looks like normal
+  // behaviour. CSP-safe (textContent). Only the authenticated human session ever receives the flag.
+  function addSysNote(text){
+    activate(); const d=document.createElement('div'); d.className='sysnote'; d.textContent=text;
+    msgs.appendChild(d); scroll();
+  }
   function addAgent(text,sources){
     activate();
     const d=document.createElement('div');d.className='b them';
@@ -741,6 +758,8 @@
         } else if(ok&&body){
           conversationId=body.conversation_id; ensureBubble();
           view.finalize(body.answer, body.sources);  // authoritative re-render (fixes any partial markdown)
+          if(body.history_withheld) addSysNote(t('historyUnavailable'));
+          refreshChats();   // a new/continued conversation appears (or moves up) in the list
         } else if(view){ view.finalize(raw||t('serverErr'), []); }
         else { think.remove(); addAgent(t('serverErr')); }
       };
@@ -763,7 +782,7 @@
       const r=await askBackend({question:text,conversation_id:conversationId,image:img||undefined}, _askCtrl.signal);
       let j; try{j=await r.json();}catch{ think.remove(); if(!_askAborted) addAgent(t('serverErr')); return; }
       think.remove();
-      if(r.ok){ conversationId=j.conversation_id; addAgent(j.answer,j.sources); }
+      if(r.ok){ conversationId=j.conversation_id; addAgent(j.answer,j.sources); if(j.history_withheld) addSysNote(t('historyUnavailable')); }
       else{ addAgent(j.detail||t('serverErr')); }
     }catch(e){ think.remove(); if(!(_askAborted||(e&&e.name==='AbortError'))) addAgent(t('noReach')); }
     finally{ _askCtrl=null; setBusy(false); }
@@ -1014,7 +1033,7 @@
           if(unsubTok){ unsubTok(); unsubTok=null; }
           if(status>=200&&status<300&&body){ conversationId=body.conversation_id; ensure();
             ttsText=body.answer||ttsText;                        // authoritative answer drives TTS (tokens may not stream)
-            bubble.finalize(body.answer, body.sources); }
+            bubble.finalize(body.answer, body.sources); if(body.history_withheld) addSysNote(t('historyUnavailable')); }
           else if(bubble){ bubble.finalize(ttsText||t('serverErr'),[], voiceAborted&&!!ttsText); }  // barge-in stop → mark the partial interrupted, like the persisted turn
         }catch{ if(unsubTok){ unsubTok(); unsubTok=null; } if(bubble) bubble.finalize(ttsText||t('noReach'),[]); }
       } else {                                                    // plain browser: non-streaming, speak the whole reply
@@ -2040,6 +2059,68 @@
   };
 
   $('newChat').onclick=()=>{ conversationId=null; msgs.innerHTML=''; msgs.style.display='none'; empty.style.display=''; closeSidebar(); q.focus(); };
+
+  // ── Conversation list (v1.2 Part B): list / resume / delete, via the token bridge (vapi). All CSP-safe
+  // (DOM + textContent). The human-session token lives only in main → vapi proxies it; a plain-fetch
+  // (browser) fallback 403s the gated routes, which we treat as "unavailable" (empty), not an error.
+  const chatListEl=document.querySelector('.side-chatlist');
+  function _relTime(ts){
+    if(!ts) return '';
+    const s=Math.max(0,(Date.now()/1000)-ts);
+    if(s<90) return t('tNow');
+    if(s<3600) return t('tMin',{n:Math.round(s/60)});
+    if(s<86400) return t('tHour',{n:Math.round(s/3600)});
+    return t('tDay',{n:Math.round(s/86400)});
+  }
+  function _chatState(kind){           // kind: 'empty' | 'error' — D4: error must NOT look like empty
+    if(!chatListEl) return;
+    chatListEl.innerHTML='';
+    const d=document.createElement('div');
+    d.className=(kind==='error')?'side-error':'side-empty';
+    d.textContent=(kind==='error')?t('convListError'):t('noChats');
+    chatListEl.appendChild(d);
+  }
+  function _renderChats(convs){
+    chatListEl.innerHTML='';
+    convs.forEach(c=>{
+      const row=document.createElement('div'); row.className='side-chatitem'+(c.conversation_id===conversationId?' on':'');
+      const open=document.createElement('button'); open.className='sci-open';
+      const ti=document.createElement('div'); ti.className='sci-title'; ti.textContent=c.title||t('noChats');
+      const me=document.createElement('div'); me.className='sci-meta'; me.textContent=_relTime(c.last_ts);
+      open.appendChild(ti); open.appendChild(me); open.onclick=()=>openConversation(c.conversation_id);
+      const del=document.createElement('button'); del.className='sci-del'; del.textContent='×';
+      del.setAttribute('aria-label',t('delConv'));
+      del.onclick=(e)=>{ e.stopPropagation(); deleteConversation(c.conversation_id); };
+      row.appendChild(open); row.appendChild(del); chatListEl.appendChild(row);
+    });
+  }
+  async function refreshChats(){
+    if(!chatListEl) return;
+    let r;
+    try{ r=await vapi('/api/conversations'); }
+    catch{ return _chatState('error'); }                    // D4: fetch threw → error, not empty
+    if(!r.ok) return _chatState(r.status===403?'empty':'error');  // 403 (browser, no token) = unavailable
+    let data; try{ data=await r.json(); }catch{ return _chatState('error'); }
+    const convs=(data&&data.conversations)||[];
+    if(!convs.length) return _chatState('empty');
+    _renderChats(convs);
+  }
+  async function openConversation(id){
+    let r; try{ r=await vapi('/api/conversations/'+encodeURIComponent(id)); }catch{ return; }
+    if(!r.ok) return;
+    let data; try{ data=await r.json(); }catch{ return; }
+    conversationId=id; msgs.innerHTML=''; activate();
+    (data.turns||[]).forEach(tn=>{ if(tn.role==='user') addUser(tn.content); else addAgent(tn.content,[]); });
+    _renderChats.lastActive=id; closeSidebar(); scroll();
+    refreshChats();                                         // re-render list so the open row shows selected
+  }
+  async function deleteConversation(id){
+    if(!window.confirm(t('delConvConfirm'))) return;        // D3.1 disclosure at the point of deletion
+    try{ await vapi('/api/conversations/'+encodeURIComponent(id),{method:'DELETE'}); }catch{}
+    if(id===conversationId){ conversationId=null; msgs.innerHTML=''; msgs.style.display='none'; empty.style.display=''; }
+    refreshChats();
+  }
+  refreshChats();                                           // initial load (and after boot the list fills)
 
   // Language toggle across the two languages — routes through setLang (updates the whole UI).
   $('langBtn').onclick=()=>{ const other=LANGS.find(l=>l.code!==lang); if(other) setLang(other.code); };

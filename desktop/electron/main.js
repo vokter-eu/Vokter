@@ -407,7 +407,8 @@ ipcMain.handle('vokter:ask-stream', (event, body) => new Promise((resolve) => {
           if (!event.sender.isDestroyed()) event.sender.send('vokter:ask-token', { text: msg.text });
         } else if (msg.type === 'done') {
           done = { answer: msg.answer, sources: msg.sources,
-                   conversation_id: msg.conversation_id, memory_withheld: msg.memory_withheld };
+                   conversation_id: msg.conversation_id, memory_withheld: msg.memory_withheld,
+                   history_withheld: msg.history_withheld };
         } else if (msg.type === 'error') {
           errored = true;
         }
