@@ -31,8 +31,14 @@ function fmtSize(bytes) {
 
 // The first-run disclosure shown WHILE the base model downloads: names what is fetched, its size, and
 // that it is the ONLY thing leaving the machine — so the user proceeds informed (audit beacon fix #2).
-function disclosure(bytes) {
-  const sz = fmtSize(bytes);
+function disclosure(bytes, totalGb) {
+  // The advertised TOTAL is the aggregate over ALL models pulled this run (orchestrator → total_gb),
+  // so a two-model first run reads "~1.8 GB", not model-1's "~1.4 GB". The per-model byte count is the
+  // fallback for when the orchestrator couldn't size the run (total_gb absent) — never a wrong number.
+  // The "N of 2" STEP lives in the status line, so the user sees the total AND where they are in it.
+  const sz = (typeof totalGb === 'number' && totalGb > 0)
+    ? `~${totalGb.toFixed(1)} GB`
+    : fmtSize(bytes);
   return `One-time download${sz ? ' (' + sz + ')' : ''}: Vokter's AI model, so it runs entirely on `
        + `your device. This is the only thing it fetches — nothing else leaves your machine.`;
 }
@@ -45,7 +51,7 @@ function applyProgress(p, els) {
     els.setTitle("Downloading Vokter's model");
     const ofN = (p.index && p.count) ? `${p.index} of ${p.count} · ` : '';
     els.setStatus(ofN + Math.round(pct) + '%');
-    if (els.setNote) els.setNote(disclosure(p.total));     // size-disclosed, every download tick
+    if (els.setNote) els.setNote(disclosure(p.total, p.total_gb));   // aggregate total, every download tick
     return;
   }
   if (p.phase === 'done') {
@@ -81,7 +87,10 @@ if (typeof document !== 'undefined') {
     setFill: (pct) => { fill.style.width = pct + '%'; },
     mode: (m) => {
       const bar = m === 'bar';
-      progress.style.display = bar ? '' : 'none';
+      // 'block', NOT '': the .progress CSS default is display:none, so clearing the inline style would
+      // fall BACK to none and the bar would never actually show (the shipped first-run bug this fix is
+      // about). An explicit value overrides the CSS. The spinner's CSS has no display rule, so '' is fine.
+      progress.style.display = bar ? 'block' : 'none';
       spinner.style.display = bar ? 'none' : '';
     },
   };

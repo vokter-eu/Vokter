@@ -16,6 +16,7 @@
       serverErr:"Something went wrong.", noReachShort:"Couldn't reach your agent",
       replyInterrupted:"Reply interrupted — unfinished",
       historyUnavailable:"I couldn’t read this conversation’s earlier messages — nothing has been deleted.",
+      wakingModel:"Waking up the model — the first reply takes longer than the rest.",
       settingsNote:"Everything here stays on your machine. You're in control of all of it.",
       rowDocuments:"Documents", rowEmail:"Email", rowWeb:"Web access", rowTasks:"Scheduled tasks",
       rowVoice:"Voice", rowModel:"Model & tone", rowSafety:"Vokter's rules", rowLanguage:"Language", soon:"Soon",
@@ -135,6 +136,7 @@
       serverErr:"Algo ha ido mal.", noReachShort:"No llego a tu agente",
       replyInterrupted:"Respuesta interrumpida — incompleta",
       historyUnavailable:"No pude leer los mensajes anteriores de esta conversación — no se ha borrado nada.",
+      wakingModel:"Despertando el modelo — la primera respuesta tarda más que las demás.",
       settingsNote:"Todo lo que hay aquí se queda en tu máquina. Tú controlas todo.",
       rowDocuments:"Documentos", rowEmail:"Correo", rowWeb:"Acceso a la web", rowTasks:"Tareas programadas",
       rowVoice:"Voz", rowModel:"Modelo y tono", rowSafety:"Reglas de Vokter", rowLanguage:"Idioma", soon:"Pronto",
@@ -695,7 +697,7 @@
       },
     };
   }
-  function addThinking(){ activate(); const d=document.createElement('div');d.className='b them thinking';const av=document.createElement('span');av.className='av';av.innerHTML=SHIELD;const mc=document.createElement('div');mc.className='mc';mc.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';d.appendChild(av);d.appendChild(mc);msgs.appendChild(d);scroll();return d; }
+  function addThinking(note){ activate(); const d=document.createElement('div');d.className='b them thinking';const av=document.createElement('span');av.className='av';av.innerHTML=SHIELD;const mc=document.createElement('div');mc.className='mc';mc.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';if(note){const nn=document.createElement('div');nn.className='thinking-note';nn.textContent=note;mc.appendChild(nn);}d.appendChild(av);d.appendChild(mc);msgs.appendChild(d);scroll();return d; }
 
   // Route /api/ask through the Electron bridge (window.vokter.ask) when present: main
   // attaches the human-session token so it never lives in page JS — that token is what lets
@@ -716,7 +718,7 @@
   // Explicit icons (not a captured innerHTML — that proved fragile and could restore empty):
   const _SEND_ARROW='<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 12h15M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const _SEND_STOP='<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
-  let streaming=false, _askAborted=false, _askCtrl=null;
+  let streaming=false, _askAborted=false, _askCtrl=null, _firstGen=true;   // _firstGen: the FIRST generation of this launch pays the one-time cold model load
   function setBusy(b){
     streaming=b; const sb=$('sendBtn');
     q.disabled=b;                        // input disabled while generating…
@@ -740,6 +742,10 @@
     if(text && /^\/pay\b/i.test(text)){ q.value=''; await handlePayCommand(text); return; }
     addUser(text || ('🖼️ '+t('askImage'))); q.value='';
     if(img) clearVisionStage();                 // consume the staged image for THIS turn only
+    // The FIRST generation of this launch pays the one-time cold model load; show context on the
+    // thinking bubble instead of bare dots. Flip once, HERE (not after the reply), so a first
+    // generation that then errors doesn't re-arm the notice on the next message.
+    const _wakeNote = _firstGen ? t('wakingModel') : null; _firstGen=false;
 
     // Streaming path — the Electron shell (window.vokter.askStream). Tokens arrive over
     // the onAskToken channel and paint live; the promise resolves with the authoritative
@@ -747,7 +753,7 @@
     // token to this request exactly like vokter:ask, so personal memory still injects.
     if(window.vokter && window.vokter.askStream && window.vokter.onAskToken){
       setBusy(true); _askAborted=false;
-      const think=addThinking();
+      const think=addThinking(_wakeNote);
       let view=null, raw='', raf=0;
       const paint=()=>{ if(raf) return; raf=requestAnimationFrame(()=>{ raf=0; if(view) view.update(raw); }); };
       const ensureBubble=()=>{ if(view===null){ think.remove(); view=addAgentStreaming(); } };
@@ -777,7 +783,7 @@
 
     // Fallback — plain browser / no shell: non-streaming, but still abortable via the Stop button.
     setBusy(true); _askAborted=false; _askCtrl=new AbortController();
-    const think=addThinking();
+    const think=addThinking(_wakeNote);
     try{
       const r=await askBackend({question:text,conversation_id:conversationId,image:img||undefined}, _askCtrl.signal);
       let j; try{j=await r.json();}catch{ think.remove(); if(!_askAborted) addAgent(t('serverErr')); return; }
@@ -1270,7 +1276,8 @@
     language:'<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M3 12h18M12 3a14 14 0 0 1 4 9 14 14 0 0 1-4 9 14 14 0 0 1-4-9 14 14 0 0 1 4-9z" stroke="currentColor" stroke-width="1.8"/>',
     memory:'<path d="M6 3h11a1 1 0 0 1 1 1v17l-6.5-4L5 21V4a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
     people:'<circle cx="9" cy="8" r="3.2" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M17.5 13.4A5.5 5.5 0 0 1 20.5 19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
-    backup:'<path d="M12 3v10m0 0 4-4m-4 4-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
+    backup:'<path d="M12 3v10m0 0 4-4m-4 4-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    safety:'<path d="M12 3 5 6v5.5c0 4.3 3 7.3 7 8.5 4-1.2 7-4.2 7-8.5V6z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
   };
   const ROWS=[
     {k:'documents',lk:'rowDocuments',type:'docs'},
@@ -1297,7 +1304,7 @@
       else if(row.k==='documents') right='<span class="rt" id="docCount"></span>';
       else if(row.k==='language') right='<span class="rt">'+((LANGS.find(l=>l.code===lang)||{}).name||'')+'</span>';
       else right='<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="m9 18 6-6-6-6" stroke="#C9C4B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-      b.innerHTML='<span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none">'+ICONS[row.k]+'</svg></span><span class="lb">'+t(row.lk)+'</span>'+right;
+      b.innerHTML='<span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none">'+(ICONS[row.k]||'')+'</svg></span><span class="lb">'+t(row.lk)+'</span>'+right;
       if(row.type!=='soon') b.onclick=()=>openRow(row);
       slist.appendChild(b);
     });

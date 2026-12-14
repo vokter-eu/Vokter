@@ -132,6 +132,19 @@ def emit_progress(event: dict) -> None:
     print(PROGRESS_PREFIX + json.dumps(event, separators=(",", ":")), flush=True)
 
 
+# The loading screen's honest aggregate download size (GB) over the models pulled THIS run — set once
+# by ensure_models, merged into every download-progress event. None → the UI shows the per-model size
+# (today's behaviour), never a wrong number. See _first_run_total_gb and electron/loading.js disclosure().
+_download_total_gb: float | None = None
+
+
+def _progress_event(model: str, index: int, count: int, snap) -> dict:
+    ev = {"model": model, "index": index, "count": count, **snap.as_event()}
+    if _download_total_gb is not None:
+        ev["total_gb"] = _download_total_gb
+    return ev
+
+
 # Phase 3.3 (start-fresh button): when the keychain guardrail halts a blank boot,
 # the Electron window shows a clickable "[2] start fresh". Clicking it re-spawns
 # this orchestrator with VOKTER_START_FRESH=1 (the "answer" is a boot parameter,
@@ -590,25 +603,48 @@ def ensure_models() -> None:
     """
     models = (_boot_chat_model(), EMBED_MODEL)
     mirror = _mirror_ssot().MIRROR_MODELS      # SSoT recipes (lazy import — see _mirror_ssot)
-    for i, model in enumerate(models, start=1):
-        # Offline-safe: /api/pull still contacts the registry to check the manifest, so a
-        # network blip would fail the pull and die() even when the model is already here.
-        # Skip the network entirely when the model is present locally — only pull when it's
-        # genuinely missing (first run), which legitimately needs the network.
-        if _model_present(model):
-            log(f"model already present, skipping pull: {model}")
-            continue
+    # Offline-safe: /api/pull still contacts the registry to check the manifest, so a network blip
+    # would fail the pull and die() even when the model is already here. Skip the network entirely for
+    # models present locally — only pull the genuinely-missing ones (first run needs the network).
+    to_pull = [m for m in models if not _model_present(m)]
+    for m in models:
+        if m not in to_pull:
+            log(f"model already present, skipping pull: {m}")
+    # The loading screen's honest TOTAL (and the 'N of M' step) is scoped to the models ACTUALLY pulled
+    # THIS run: a returning user missing only the embedder downloads ~0.4 GB and must not be told the
+    # full first-run ~1.8 GB. None → the UI falls back to the per-model size, never a wrong number.
+    global _download_total_gb
+    _download_total_gb = _first_run_total_gb(to_pull)
+    for i, model in enumerate(to_pull, start=1):
         log(f"ensuring model present: {model} (first run may download a lot)")
         # A mirror model (our sovereign GGUF, e.g. the bge-m3 embedder) isn't in the Ollama
         # registry — sideload it from our host instead of a registry pull. Same progress
-        # frames, so the loading bar is identical ('N of 2'). Everything else registry-pulls.
+        # frames, so the loading bar is identical. Everything else registry-pulls.
         if model in mirror:
-            _sideload_streaming(model, mirror[model], index=i, count=len(models))
+            _sideload_streaming(model, mirror[model], index=i, count=len(to_pull))
         else:
-            _pull_streaming(model, index=i, count=len(models))
+            _pull_streaming(model, index=i, count=len(to_pull))
             # A pin without a check is decorative: a registry pull must land the EXACT bytes
             # the CATALOG pinned, or the model is never loaded (fail-closed, like a failed pull).
             _verify_pulled_digest(model)
+
+
+def _first_run_total_gb(models) -> "float | None":
+    """Aggregate first-run download size (GB) over `models`, for the loading screen's honest total.
+    Reads the pinned sizes from hwdetect (the picker's SSoT: CATALOG size_gb for registry chat models,
+    MIRROR_MODELS byte size for our GGUFs). GUARDED: an empty list or ANY unknown size returns None,
+    so the UI shows the per-model size rather than advertise a number we can't stand behind."""
+    try:
+        if str(APP_DIR) not in sys.path:
+            sys.path.insert(0, str(APP_DIR))
+        import hwdetect
+        sizes = [hwdetect.download_size_gb(m) for m in models]
+    except Exception as e:                      # size lookup must never brick boot
+        log(f"first-run total size unavailable (non-fatal): {e}")
+        return None
+    if not sizes or any(s is None for s in sizes):
+        return None
+    return round(sum(sizes), 1)
 
 
 def _verify_pulled_digest(model: str) -> None:
@@ -706,9 +742,7 @@ def _pull_streaming(model: str, index: int, count: int) -> None:
                 key = (snap.phase, round(snap.percent, 1), snap.indeterminate)
                 if key != last_key:
                     last_key = key
-                    event = {"model": model, "index": index, "count": count,
-                             **snap.as_event()}
-                    emit_progress(event)
+                    emit_progress(_progress_event(model, index, count, snap))
     except (urllib.error.URLError, OSError) as e:
         # connection refused / dropped mid-download / read timeout
         die(f"failed to pull model {model}: {e}")
@@ -718,7 +752,7 @@ def _pull_streaming(model: str, index: int, count: int) -> None:
 
 
 def _emit(model, index, count, snap) -> None:
-    emit_progress({"model": model, "index": index, "count": count, **snap.as_event()})
+    emit_progress(_progress_event(model, index, count, snap))
 
 
 def _sideload_streaming(model: str, meta: dict, index: int, count: int) -> None:

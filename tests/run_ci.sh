@@ -42,6 +42,17 @@ run () { # run <name> [extra env K=V ...]
   fi
 }
 
+runjs () { # runjs <label> <path-to-.js> — a plain-node unit test (no browser)
+  local label="$1" js="$2"
+  echo "──── $label"
+  if node "$js" > "$SCRATCH/$label.log" 2>&1; then
+    echo "PASS $label"; PASS+=("$label")
+  else
+    echo "FAIL $label — last lines:"; tail -15 "$SCRATCH/$label.log" | sed 's/^/    /'
+    FAIL+=("$label")
+  fi
+}
+
 # ── capability gateway + its source-level tripwires (enforce_http wiring, no --no-sandbox) ──
 run safety_test
 # ── loopback auth hardening (C1: host-gate, require_human, redirect validation) ──
@@ -90,6 +101,8 @@ run template_pin_test
 run hwdetect_test
 # ── boot provisioning never pulls the Catalan model (salamandra stays on-demand) ──
 run boot_provisioning_test
+# ── loading screen's honest first-run total: aggregate over models pulled THIS run (UX fix #3) ──
+run download_total_test
 # ── entity layer heuristics (stdlib-only evals, adversarial fixtures) ──
 run entity_link_eval
 run entity_relation_eval
@@ -102,6 +115,11 @@ else
   echo "FAIL originguard_test.js — last lines:"; tail -15 "$SCRATCH/originguard.log" | sed 's/^/    /'
   FAIL+=("originguard_test.js")
 fi
+
+# ── renderer invariants: settings-row icons + i18n parity (first-impression fixes #1/#4) ──
+runjs app_renderer_test.js tests/app_renderer_test.js
+# ── loading-screen render mapping: SVG shield + aggregate-total disclosure (fixes #2/#3) ──
+runjs "loading.js.test.js" desktop/electron/loading.js.test.js
 
 echo
 echo "==== CI suite: ${#PASS[@]} passed / ${#FAIL[@]} failed ===="

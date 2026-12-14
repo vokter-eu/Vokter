@@ -13,7 +13,8 @@
     justify-content: center;
     gap: 1.4rem;
   }
-  .shield { font-size: 3.2rem; line-height: 1; }
+  .shield { line-height: 0; }
+  .shield svg { display: block; }
   .title  { font-size: 1.15rem; font-weight: 600; letter-spacing: .01em; }
   .status { color: #8b909a; font-size: .9rem; min-height: 1.2em; }
   .note   { color: #9aa0ab; font-size: .82rem; max-width: 360px; text-align: center;
@@ -30,8 +31,9 @@
   .progress {
     display: none;              /* JS shows it only during the downloading phase */
     width: 320px;
-    height: 8px;
-    background: #2a2e37;
+    height: 10px;
+    background: #3b4454;        /* light enough to read as an empty track on the dark splash */
+    border: 1px solid #4a5366;
     border-radius: 999px;
     overflow: hidden;
   }
@@ -43,7 +45,7 @@
     transition: width .3s ease;
   }
 </style>
-<div class="shield">🛡️</div>
+<div class="shield"><svg width="52" height="60" viewBox="0 0 48 56" fill="none" role="img" aria-label="Vokter"><path d="M24 2.5 41.5 9.2V26.5C41.5 39.5 33.7 48.7 24 53.5 14.3 48.7 6.5 39.5 6.5 26.5V9.2Z" fill="none" stroke="#e6e6e6" stroke-width="2.6" stroke-linejoin="round"/><circle cx="24" cy="27" r="4.2" fill="#e6e6e6"/></svg></div>
 <div class="title">Starting Vokter…</div>
 <div class="spinner"></div>
 <div class="progress"><div class="fill"></div></div>

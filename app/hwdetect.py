@@ -178,6 +178,19 @@ MIRROR_MODELS = {
 _BY_TIER = {c["tier"]: c for c in CATALOG}
 
 
+def download_size_gb(model: str) -> "float | None":
+    """First-run download size in GB for a model, from the pinned sizes already in this SSoT: a
+    registry chat model's CATALOG `size_gb` (approximate, "what the user feels"), or a MIRROR GGUF's
+    exact byte `size`. None when unknown — the caller must handle it (never advertise a guess)."""
+    for c in CATALOG:
+        if c["model"] == model and c.get("size_gb"):
+            return float(c["size_gb"])
+    rec = MIRROR_MODELS.get(model)
+    if rec and rec.get("size"):
+        return rec["size"] / 1e9
+    return None
+
+
 def _ram_gb() -> float:
     """Total physical RAM in GB, best-effort per OS. 0.0 if unknown (caller degrades gracefully)."""
     system = platform.system()
