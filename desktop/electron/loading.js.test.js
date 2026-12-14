@@ -104,4 +104,43 @@ function spyEls() {
   assert.strictEqual(e.state.note, '', 'note cleared when downloads finish');
 }
 
-console.log('ALL GREEN — 9 loading-render cases');
+// 10. UX fix #3 — when the orchestrator supplies the aggregate `total_gb`, the disclosure advertises
+//     THAT (the whole first run), not model-1's size; the "N of 2" STEP still shows in the status, so
+//     the user sees the total AND where they are. (Red before the fix: note read model-1's "~1.4 GB".)
+{
+  const e = spyEls();
+  applyProgress({ phase: 'downloading', index: 1, count: 2, model: 'qwen',
+                  percent: 7, total: 1359279776, total_gb: 1.8 }, e);
+  assert.ok(/~1\.8\sGB/.test(e.state.note), `aggregate total must read ~1.8 GB, got: ${e.state.note}`);
+  assert.ok(!/~1\.4\sGB/.test(e.state.note), `must not show model-1's ~1.4 GB once the total is known, got: ${e.state.note}`);
+  assert.strictEqual(e.state.status, '1 of 2 · 7%', 'the step (N of 2 · %) must still show alongside the total');
+}
+
+// 11. Without total_gb, the note falls back to the per-model byte size — never a wrong number.
+{
+  const e = spyEls();
+  applyProgress({ phase: 'downloading', index: 1, count: 2, model: 'qwen', percent: 7, total: 437778496 }, e);
+  assert.ok(/~438 MB/.test(e.state.note), `fallback to per-model size when total_gb absent, got: ${e.state.note}`);
+}
+
+// 12. UX fix #2 — the splash shield is the app's inline SVG, not an emoji that tofu-boxes without a font.
+{
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, 'loading.html'), 'utf8');
+  assert.ok(!/\u{1F6E1}/u.test(html), 'loading.html must not use the 🛡 emoji (renders as a box without an emoji font)');
+  assert.ok(/class="shield"\s*>\s*<svg/.test(html), 'the shield must be an inline <svg> (reused from the app)');
+}
+
+// 13. The browser bootstrap must SHOW the bar with an explicit display value. Clearing the inline style
+//     (display='') falls back to the CSS `.progress{display:none}` and the bar never renders — the shipped
+//     first-run bug. The spy-based cases above can't see real DOM/CSS, so guard it at the source.
+{
+  const fs = require('fs');
+  const path = require('path');
+  const js = fs.readFileSync(path.join(__dirname, 'loading.js'), 'utf8');
+  assert.ok(/progress\.style\.display\s*=\s*bar\s*\?\s*'block'/.test(js),
+    "mode('bar') must set progress.style.display='block' (not '') to override the CSS default of none");
+}
+
+console.log('ALL GREEN — 13 loading-render cases');
