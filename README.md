@@ -100,8 +100,11 @@ Your encryption key is created on first run and stored in your OS keyring — yo
 
 ## Roadmap
 
-- [x] **Phase 1 — Your agent on your machine**: local LLM, AES-256 encrypted memory, RAG chat.
-- [x] **Phase 2 — Your agent goes out into the world**: 100% local voice (Whisper STT + local TTS) and the on-device identity layer.
+*A checked phase means the work is **built**. Some capabilities from the earlier phases — agent-to-agent interop, web actions, email, and scheduled tasks — ship in the code but are **not yet activated** in the app; what you can actually use today is listed in [What Vokter does today](#what-vokter-does-today-v120).*
+
+- [x] **Phase 1 — Your agent on your machine**: local LLM, AES-256 encrypted memory, RAG chat, email connector.
+- [x] **Phase 2 — Your agent goes out into the world**: 100% local voice (Whisper STT + local TTS), web browsing with allow-list permissions, multi-step task planner with streaming, identity layer.
+- [x] **Phase 4 — Your agent works while you sleep**: scheduled background tasks with configurable intervals, run history, autonomous execution via the planner pipeline.
 - [x] **Phase 5 — Make it yours**: desktop app (`.deb`) with in-app onboarding, model management, and agent personalisation (name, tone, language, model). SQLCipher encryption with the key held in your OS keyring.
 - [x] **Phase 6 — Your agent talks to other agents**: MCP server adapter (connect to Claude Desktop and other MCP hosts), Nostr adapter (DMs as tool calls, identity derived from master key).
 - [ ] **Phase 7 — Sovereign cloud compute (optional)**: for users without local hardware (mobile, old machines), opt-in confidential compute via TEE (Intel TDX / AMD SEV-SNP) — used without an account or identity. Remote attestation gives users cryptographic proof of privacy before sending anything. No trust required: the hardware itself signs the guarantee.
