@@ -183,10 +183,10 @@ def download_size_gb(model: str) -> "float | None":
     registry chat model's CATALOG `size_gb` (approximate, "what the user feels"), or a MIRROR GGUF's
     exact byte `size`. None when unknown — the caller must handle it (never advertise a guess)."""
     for c in CATALOG:
-        if c["model"] == model and c.get("size_gb"):
+        if c["model"] == model and c.get("size_gb") is not None:
             return float(c["size_gb"])
     rec = MIRROR_MODELS.get(model)
-    if rec and rec.get("size"):
+    if rec and rec.get("size") is not None:
         return rec["size"] / 1e9
     return None
 

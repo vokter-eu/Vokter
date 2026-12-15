@@ -718,7 +718,14 @@
   // Explicit icons (not a captured innerHTML — that proved fragile and could restore empty):
   const _SEND_ARROW='<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 12h15M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const _SEND_STOP='<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
-  let streaming=false, _askAborted=false, _askCtrl=null, _firstGen=true;   // _firstGen: the FIRST generation of this launch pays the one-time cold model load
+  // _firstGen: the FIRST generation of this launch pays the one-time cold model load. This heuristic
+  // is renderer-lifetime, which is correct ONLY while a renderer re-execution implies a cold backend:
+  // today it does (single window; window-all-closed → app.quit; the only reload is the start-fresh
+  // respawn, which restarts the backend → genuinely cold). The day a second surface or a global
+  // Spotlight-style window can be torn down and recreated OVER A LIVE BACKEND, the model is warm and
+  // this flag lies — at that point move "is the model cold?" onto backend model state (e.g. an
+  // orchestrator/`/api/models` loaded signal), not the renderer's lifetime.
+  let streaming=false, _askAborted=false, _askCtrl=null, _firstGen=true;
   function setBusy(b){
     streaming=b; const sb=$('sendBtn');
     q.disabled=b;                        // input disabled while generating…

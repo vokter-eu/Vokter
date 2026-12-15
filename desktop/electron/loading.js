@@ -37,7 +37,7 @@ function disclosure(bytes, totalGb) {
   // fallback for when the orchestrator couldn't size the run (total_gb absent) — never a wrong number.
   // The "N of 2" STEP lives in the status line, so the user sees the total AND where they are in it.
   const sz = (typeof totalGb === 'number' && totalGb > 0)
-    ? `~${totalGb.toFixed(1)} GB`
+    ? (totalGb >= 1 ? `~${totalGb.toFixed(1)} GB` : `~${Math.round(totalGb * 1000)} MB`)
     : fmtSize(bytes);
   return `One-time download${sz ? ' (' + sz + ')' : ''}: Vokter's AI model, so it runs entirely on `
        + `your device. This is the only thing it fetches — nothing else leaves your machine.`;

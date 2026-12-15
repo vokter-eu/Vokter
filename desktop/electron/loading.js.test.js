@@ -143,4 +143,13 @@ function spyEls() {
     "mode('bar') must set progress.style.display='block' (not '') to override the CSS default of none");
 }
 
-console.log('ALL GREEN — 13 loading-render cases');
+// 14. UX fix #2 follow-up — a sub-GB aggregate renders in MB, not a coarse "~0.4 GB" (the
+//     returning-user embedder-only run). total_gb precision is kept server-side (round to 3).
+{
+  const e = spyEls();
+  applyProgress({ phase: 'downloading', index: 1, count: 1, model: 'bge-m3', percent: 20, total: 437778496, total_gb: 0.438 }, e);
+  assert.ok(/~438\sMB/.test(e.state.note), `sub-GB aggregate must read ~438 MB, got: ${e.state.note}`);
+  assert.ok(!/GB/.test(e.state.note), `sub-GB total must not render in GB, got: ${e.state.note}`);
+}
+
+console.log('ALL GREEN — 14 loading-render cases');

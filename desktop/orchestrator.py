@@ -646,7 +646,7 @@ def _first_run_total_gb(models) -> "float | None":
         return None
     if not sizes or any(s is None for s in sizes):
         return None
-    return round(sum(sizes), 1)
+    return round(sum(sizes), 3)   # keep sub-GB precision so the UI can render e.g. "~438 MB", not "~0.4 GB"
 
 
 def _verify_pulled_digest(model: str) -> None:
