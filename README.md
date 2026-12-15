@@ -9,55 +9,76 @@ Vokter (Norwegian: *guardian*) is a personal, sovereign AI agent that runs on **
 > There's a right older than the internet: what is yours cannot be taken. Norwegians call it *odel*. Vokter is its digital guardian.
 > — [Read the full manifesto](https://vokterai.com/MANIFESTO.html)
 
-## What Vokter does today (v1.0.0)
+## What Vokter does today (v1.2.0)
 
 | Capability | Details |
 |---|---|
-| **Document memory** | Ingest PDF, TXT, MD — chunked, embedded (bge-m3), stored locally. RAG answers with source citations. Real deletion (embeddings included). |
-| **Local chat** | Streamed conversation with your documents and memory. Persistent per-session history (SQLite-backed). |
+| **Local chat** | Streamed conversation grounded in your documents and memory. Your past conversations are listed — reopen one and carry on, or delete it. History is SQLite-backed and encrypted. |
+| **Document memory** | Ingest PDF, TXT, MD — chunked, embedded (bge-m3), stored locally. RAG answers cite their sources. Real deletion, embeddings included. |
+| **Personal memory** | Vokter remembers facts you tell it ("remember that …") and builds a People view of who's who. Everything it knows about you is visible, editable, and deletable. |
 | **On-device voice** | Whisper speech-to-text + local text-to-speech — Kokoro (English, Spanish, French, Italian, Portuguese) and downloadable Piper voice packs (German, Dutch, Catalan). Your voice never leaves the machine. |
-| **In-app model management** | Pick and download chat models from inside the app, with a live progress bar and an active-model badge. Vokter reads your hardware and recommends a model — no config files. |
+| **In-app model management** | Vokter reads your hardware and recommends a model, downloads it with a live progress bar, and shows the active model — no config files. |
 | **Languages** | English, Spanish, French, German, Italian, Portuguese, Dutch, and Catalan (via the Salamandra model). |
-| **Email connector** | IMAP/SSL — syncs and indexes your inbox locally; drafts replies, never sends without your confirmation. |
-| **Web browsing** | Fetch and memorize web pages. Allow-list only — you decide which domains Vokter may visit; redirects to private/internal addresses are blocked. |
-| **Task planner** | Give Vokter a goal; it breaks it into steps, executes them, and streams the result back. |
-| **Scheduled tasks** | Set recurring goals; Vokter runs them autonomously and stores the output. |
 | **Encrypted at rest** | AES-256 via SQLCipher. The key is generated on first run and held in your OS keyring — it never leaves the machine. |
-| **Agent interop** | Talk to other agents over MCP (e.g. Claude Desktop) and Nostr, with ephemeral, unlinkable session keys per interaction. |
 
 ## Quick start
 
-Vokter ships as a desktop app — no Docker, no accounts, no config files.
+Vokter is a desktop app for **Linux**. No Docker, no accounts, no config files. macOS and Windows builds are coming; until then, *Build from source* (below).
 
-### Linux (available now)
+### 1. Which file do I download?
 
-1. Download the latest `.deb` from **[github.com/vokter-eu/Vokter/releases/latest](https://github.com/vokter-eu/Vokter/releases/latest)**.
-2. Install it:
-   ```bash
-   sudo apt install ./vokter-desktop_*.deb
-   ```
-3. Launch **Vokter** from your applications menu.
+On the **[latest release](https://github.com/vokter-eu/Vokter/releases/latest)** page:
 
-**Verify your download** (recommended): releases are signed. Import
-[`vokter-release-pubkey.asc`](vokter-release-pubkey.asc), check the fingerprint is exactly
-`775D 4008 FB7D 0EE1 D369 BF17 4F2E 21E6 78C2 4E4B`, then
-`gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS --ignore-missing`.
+- **Debian, Ubuntu, Mint, Pop!_OS** → the **`.deb`** (`vokter-desktop_<version>_amd64.deb`).
+- **Any other Linux** (Fedora, Arch, openSUSE, …) → the **`.AppImage`** (`Vokter-<version>.AppImage`) — nothing to install, it runs as-is.
+
+The other files (`SHA256SUMS`, `SHA256SUMS.asc`, and "Source code") are only for the optional verification step below — you don't need them to install.
+
+### 2. Install
+
+**`.deb`** — from the folder you downloaded it to:
+
+```bash
+sudo apt install ./vokter-desktop_*.deb
+```
+
+Then launch **Vokter** from your applications menu.
+
+**`.AppImage`** — no install; make it executable and run it:
+
+```bash
+chmod +x Vokter-*.AppImage
+./Vokter-*.AppImage
+```
+
+### 3. First run — what to expect
+
+- **A one-time model download (~1.8 GB).** On first launch Vokter fetches its local AI model and multilingual embedder, with a progress bar. This is the *only* thing it downloads — nothing else leaves your machine — and it won't repeat.
+- **The first reply is slower.** The model loads into memory the first time you ask something, so that one reply can take a while — tens of seconds on a CPU-only machine. Every reply after it is quick.
+
+Your encryption key is generated on this first run and stored in your OS keyring — you never have to handle it. After the download, everything runs locally: no account, no cloud, no telemetry.
+
+### Optional: verify your download is authentic
+
+This is optional — **install first, verify only if you want to.** Releases are GPG-signed. The signature attests **authenticity** (the files really came from us), **not** reproducibility: the build toolchain isn't bit-for-bit reproducible, so rebuilding from source yields different hashes.
+
+Import [`vokter-release-pubkey.asc`](vokter-release-pubkey.asc), confirm the fingerprint is exactly `775D 4008 FB7D 0EE1 D369 BF17 4F2E 21E6 78C2 4E4B`, then, in the folder holding the release files:
+
+```bash
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS --ignore-missing
+```
+
 Full walkthrough: [docs/VERIFY.md](docs/VERIFY.md) · [vokterai.com/VERIFY.md](https://vokterai.com/VERIFY.md).
-
-On first run, Vokter downloads its models — the **qwen2.5:3b** chat model and the **bge-m3** multilingual embedder (~2.4 GB) — and generates your encryption key automatically. Everything after that runs locally: no account, no cloud, no telemetry. Not a single byte leaves your machine.
-
-**macOS** and **Windows** builds are coming soon. In the meantime the source is public — see *Build from source* below.
 
 ### Choosing a model
 
-Vokter detects your hardware and recommends a model; you can pick and download others from the in-app model manager at any time:
+Vokter reads your hardware and picks a model on first run; you can change it anytime in the in-app model manager:
 
-| Your machine | Recommended model | Download |
+| Your machine | Model | Size |
 |---|---|---|
-| Weak CPU-only machine | `qwen2.5:1.5b` — *Ultra-light* (picked automatically on first run) | ~1 GB |
-| Most laptops | `qwen2.5:3b` — *Light* (the default) | ~2 GB |
-| Any GPU / Apple Silicon, or a strong CPU | `llama3.1:8b` — *Balanced* | ~4.9 GB |
-| Strong GPU / Apple Silicon | `qwen2.5:14b` — *Powerful* | ~9 GB |
+| Weak or CPU-only — most laptops (picked automatically) | `qwen3:1.7b` | ~1.4 GB |
+| A GPU, Apple Silicon, or a strong CPU | `llama3.1:8b` | ~4.9 GB |
+| A strong GPU / Apple Silicon | `qwen3:14b` | ~9.3 GB |
 | Catalan | `salamandra-2b-instruct` | ~1.5 GB |
 
 The recommendation is conservative on purpose: a bigger model is only suggested when your hardware can actually run it responsively.
@@ -79,6 +100,8 @@ Your encryption key is created on first run and stored in your OS keyring — yo
 
 ## Roadmap
 
+*A checked phase means the work is **built**. Some capabilities from the earlier phases — agent-to-agent interop, web actions, email, and scheduled tasks — ship in the code but are **not yet activated** in the app; what you can actually use today is listed in [What Vokter does today](#what-vokter-does-today-v120).*
+
 - [x] **Phase 1 — Your agent on your machine**: local LLM, AES-256 encrypted memory, RAG chat, email connector.
 - [x] **Phase 2 — Your agent goes out into the world**: 100% local voice (Whisper STT + local TTS), web browsing with allow-list permissions, multi-step task planner with streaming, identity layer.
 - [x] **Phase 4 — Your agent works while you sleep**: scheduled background tasks with configurable intervals, run history, autonomous execution via the planner pipeline.
@@ -99,9 +122,8 @@ Your encryption key is created on first run and stored in your OS keyring — yo
 ## Security
 
 - Database encrypted at rest with AES-256 (SQLCipher). The key is generated on first run and stored in your OS keyring — it never leaves the machine.
-- Ships as a sandboxed desktop app (AppArmor profile on Linux, plus the Chromium sandbox).
-- Web browsing is allow-list only — Vokter cannot visit a domain you haven't explicitly permitted, and redirects to private/internal addresses are blocked.
-- No data is ever sent to a third-party service unless you configure an external connector (e.g. an IMAP mailbox you own).
+- Ships as a sandboxed desktop app (an AppArmor profile on Linux, plus the Chromium sandbox).
+- No telemetry and no third-party AI calls. On a default install the only network traffic is the one-time model download from Vokter's own mirror — releases are reproducible-by-inspection: it's open source, and you can read exactly what it fetches.
 
 ## License
 
