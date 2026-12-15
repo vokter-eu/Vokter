@@ -606,10 +606,12 @@ def ensure_models() -> None:
     # Offline-safe: /api/pull still contacts the registry to check the manifest, so a network blip
     # would fail the pull and die() even when the model is already here. Skip the network entirely for
     # models present locally — only pull the genuinely-missing ones (first run needs the network).
-    to_pull = [m for m in models if not _model_present(m)]
+    to_pull = []
     for m in models:
-        if m not in to_pull:
+        if _model_present(m):
             log(f"model already present, skipping pull: {m}")
+        else:
+            to_pull.append(m)
     # The loading screen's honest TOTAL (and the 'N of M' step) is scoped to the models ACTUALLY pulled
     # THIS run: a returning user missing only the embedder downloads ~0.4 GB and must not be told the
     # full first-run ~1.8 GB. None → the UI falls back to the per-model size, never a wrong number.
@@ -742,7 +744,7 @@ def _pull_streaming(model: str, index: int, count: int) -> None:
                 key = (snap.phase, round(snap.percent, 1), snap.indeterminate)
                 if key != last_key:
                     last_key = key
-                    emit_progress(_progress_event(model, index, count, snap))
+                    _emit(model, index, count, snap)
     except (urllib.error.URLError, OSError) as e:
         # connection refused / dropped mid-download / read timeout
         die(f"failed to pull model {model}: {e}")
