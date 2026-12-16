@@ -73,6 +73,8 @@ run conversation_list_test
 run memory_budget_test
 # ── DB migration on a keyed SQLCipher fixture (Ollama stubbed) ──
 run migration_test
+# ── fact provenance (origin enum + 1:N mentions) — schema + write-path half (SPEC §4, half 1) ──
+run memory_provenance_test
 # ── secret non-leakage probe ──
 run secret_leakage_probe_test
 # ── input-edge credential redaction: unit, door coverage, and the echo-stub 6-channel probe ──

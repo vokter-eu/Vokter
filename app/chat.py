@@ -227,19 +227,23 @@ def _truncation_marker(es: bool) -> str:
     return f"{_TRUNC_OPEN}{inner}{_TRUNC_CLOSE}"
 
 
-def _save_user_turn(conv_id: str, question: str, human: bool) -> None:
+def _save_user_turn(conv_id: str, question: str, human: bool) -> int:
     """Persist the USER's turn the moment Vokter accepts the message — BEFORE generation — so the
     question survives however the stream ends (Stop → CancelledError, disconnect → GeneratorExit,
     engine error, or success). Decoupled from the answer: the old combined _save_turn ran only on
     normal completion, so a stopped stream dropped the user's own words. See
-    tests/stream_turn_persistence_test.py and docs §C2a (ownership stamping is unchanged)."""
+    tests/stream_turn_persistence_test.py and docs §C2a (ownership stamping is unchanged).
+
+    Returns the row's `seq` (conversations PK) so a 'remember that…' fact can cite its originating
+    user turn as provenance (SPEC §1). Existing callers may ignore it."""
     now = time.time()
     with closing(get_db()) as db:
-        db.execute(
+        cur = db.execute(
             "INSERT INTO conversations(conv_id, role, content, ts, human_owned) VALUES(?,?,?,?,?)",
             (conv_id, "user", question, now, 1 if human else 0),   # C2a: stamp ownership at creation
         )
         db.commit()
+        return cur.lastrowid
 
 
 def _save_assistant_turn(conv_id: str, answer: str, human: bool, *,
@@ -418,9 +422,15 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
     if human:
         fact = memory.parse_remember(q.question)
         if fact:
-            row = memory.add(fact, source="told")
-            asyncio.create_task(memory.embed_pending())   # embed the new fact in the bg
             conv_id = q.conversation_id or str(uuid.uuid4())
+            # Persist the user's "remember that…" turn FIRST, so the stored fact can cite a REAL
+            # originating turn: origin='conversation' requires a real (conv_id, seq) per the SPEC §1
+            # invariant. _save_user_turn returns that seq; the assistant turn is written below (we no
+            # longer call the combined _save_turn here, or the user row would be duplicated).
+            user_seq = _save_user_turn(conv_id, q.question, human=True)
+            row = memory.add(fact, source="told", origin="conversation",
+                             src_conv_id=conv_id, src_seq=user_seq)
+            asyncio.create_task(memory.embed_pending())   # embed the new fact in the bg
             es = memory.trigger_lang(q.question) == "es"
             answer = (f"Anotado: {fact}" if es else f"Got it — I'll remember: {fact}")
             # Transparency: if saving this pushed the always-on identity block over budget,
@@ -440,7 +450,7 @@ async def ask(q: Question, x_vokter_human_session: str | None = Header(default=N
             _n = _notice_once(conv_id, _sec_classes, _rlang)
             if _n:
                 answer += "\n\n" + _n
-            _save_turn(conv_id, q.question, answer, human=True)  # this branch is inside `if human:`
+            _save_assistant_turn(conv_id, answer, human=True)   # user turn already saved above
             if q.stream:
                 # No model runs here, so there is nothing to stream — but the client asked
                 # for the SSE shape, so give it the same two frames (whole answer as one

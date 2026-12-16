@@ -176,7 +176,12 @@ def get_db():
                core       INTEGER NOT NULL DEFAULT 0,    -- 1 = identity fact, always injected
                health     INTEGER NOT NULL DEFAULT 0,    -- 1 = health/allergy: always-on, EXEMPT from the budget
                pinned     INTEGER NOT NULL DEFAULT 0,    -- 1 = user-pinned always-on, EXEMPT from the budget
-               confidence REAL NOT NULL DEFAULT 1.0
+               confidence REAL NOT NULL DEFAULT 1.0,
+               -- Provenance summary enum (SPEC_memory_entities_provenance_v1 §1). MUST be declared
+               -- byte-identically to the ALTER below AND kept LAST, so a fresh DB and a migrated DB
+               -- are schema-identical incl. column order (ADD COLUMN also appends last). A fresh
+               -- install diverging here would be invisible to an upgrade-in-place test — §4b.1b guards it.
+               origin     TEXT NOT NULL DEFAULT 'unknown'  -- conversation | user | unknown | source-deleted
            )"""
     )
     # Migrate memory tables created before Direction A (embedding was TEXT, no core) and
@@ -192,6 +197,30 @@ def get_db():
         conn.execute("ALTER TABLE memory ADD COLUMN health INTEGER NOT NULL DEFAULT 0")
     if "pinned" not in mcols:
         conn.execute("ALTER TABLE memory ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+    # Fact provenance (SPEC §1/§2): ONE additive migration — `origin` on `memory` + a 1:N mentions
+    # table. `ADD COLUMN … DEFAULT 'unknown'` backfills every pre-migration fact INSTANTLY (SQLite
+    # applies a constant default without rewriting rows) and appends LAST, so a migrated DB matches
+    # the fresh CREATE above byte-for-byte, column order included. The declaration here is IDENTICAL
+    # to the fresh-CREATE column — same type, NOT NULL, DEFAULT. Pre-migration facts are honestly
+    # `unknown` (zero mention rows) — their sources predate the link and are gone; we do not guess.
+    if "origin" not in mcols:
+        conn.execute("ALTER TABLE memory ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown'")
+    # The fact <-> conversation-turn mentions, ONE-TO-MANY: a fact restated in two chats has two rows.
+    # `origin='conversation' ⟺ ≥1 row here` is the load-bearing invariant (SPEC §1); the other three
+    # origins (user/unknown/source-deleted) carry zero rows. Created EMPTY — no backfill pass (pre-
+    # migration mentions are unrecoverable). ON DELETE CASCADE (foreign_keys=ON, set above) drops a
+    # fact's mentions with the fact, so deleting the last source turns origin honest, never dangling.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS memory_provenance (
+               memory_id   INTEGER NOT NULL REFERENCES memory(id) ON DELETE CASCADE,
+               src_conv_id TEXT    NOT NULL,   -- conversations.conv_id of the originating turn
+               src_seq     INTEGER NOT NULL,   -- conversations.seq of the originating USER turn
+               PRIMARY KEY (memory_id, src_conv_id, src_seq)
+           )"""
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS memory_provenance_conv_idx ON memory_provenance(src_conv_id)"
+    )
 
     # Phase A — person-entity layer over the flat memory store, so "what do I know about X"
     # answers with ALL facts CONNECTED to that person, not just the ones that individually

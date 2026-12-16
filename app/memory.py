@@ -267,23 +267,44 @@ def _render_entity_block(name: str, lines: str, connections: list[str] | None = 
     )
 
 
-def add(content: str, source: str = "told", confidence: float = 1.0) -> dict:
+def add(content: str, source: str = "told", confidence: float = 1.0, *,
+        origin: str = "unknown", src_conv_id: str | None = None,
+        src_seq: int | None = None) -> dict:
     """Store a fact. Returns the created row. `content` is stored VERBATIM so the
     user sees exactly what was saved. `confidence` < 1 marks a Phase-2 'learned'
     fact for scrutiny in the review window — it is a display marker, NEVER a gate
-    on injection (a stored fact was confirmed by the user, so it counts fully)."""
+    on injection (a stored fact was confirmed by the user, so it counts fully).
+
+    Provenance (SPEC §1): `origin` is a total enum — conversation | user | unknown |
+    source-deleted. The INVARIANT `origin='conversation' ⟺ ≥1 memory_provenance row`
+    is held here: an `origin='conversation'` add MUST carry a real (src_conv_id, src_seq)
+    — the seq of the originating USER turn — and writes the fact + its first mention in
+    ONE transaction. There is no placeholder seq: a path that can't name a real turn is
+    not a 'conversation' fact (it stays 'unknown'), rather than a 'conversation' fact with
+    a fabricated source. `user` (UI add) and `unknown` carry zero mention rows."""
     content = content.strip()
     now = time.time()
     health = 1 if _is_health(content) else 0
     core = 1 if (_is_core(content) or health) else 0   # health is always core (always-on)
+    if origin == "conversation" and (src_conv_id is None or src_seq is None):
+        # Guard the biconditional at the source: never label a fact 'conversation' without a real
+        # mention to back it. A caller that lacks the turn should pass origin='unknown'.
+        raise ValueError("origin='conversation' requires src_conv_id and src_seq (SPEC §1 invariant)")
     with closing(get_db()) as db:
         cur = db.execute(
-            "INSERT INTO memory(content, source, created_at, core, health, confidence) "
-            "VALUES(?,?,?,?,?,?)",
-            (content, source, now, core, health, confidence),
+            "INSERT INTO memory(content, source, created_at, core, health, confidence, origin) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (content, source, now, core, health, confidence, origin),
         )
-        db.commit()
         new_id = cur.lastrowid
+        if origin == "conversation":
+            # Same transaction as the fact — the invariant can never be observed broken.
+            db.execute(
+                "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq) "
+                "VALUES(?,?,?)",
+                (new_id, src_conv_id, src_seq),
+            )
+        db.commit()
     # A new core fact may push the always-on pool over budget → demote the oldest (never this
     # newest one, never health/pinned). Cheap + idempotent.
     demoted = enforce_core_budget()
@@ -296,18 +317,57 @@ def add(content: str, source: str = "told", confidence: float = 1.0) -> dict:
     # in the background — scheduled fire-and-forget by the async caller (memory_add / ask).
     return {"id": new_id, "content": content, "source": source, "created_at": now,
             "core": core, "health": health, "pinned": 0, "confidence": confidence,
-            "demoted": demoted}
+            "origin": origin, "demoted": demoted}
+
+
+def originating_user_seq(conv_id: str, content: str) -> int | None:
+    """The `seq` of the HUMAN user turn whose content is `content` in `conv_id` — the turn that
+    stated a fact, used as provenance for a restatement (SPEC §1). Latest match wins; None if not
+    found. `human_owned=1` scoped so a peer turn can never be cited (oracle-safe)."""
+    with closing(get_db()) as db:
+        row = db.execute(
+            "SELECT seq FROM conversations WHERE conv_id=? AND role='user' AND content=? "
+            "AND human_owned=1 ORDER BY seq DESC LIMIT 1",
+            (conv_id, content),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def record_mention(mem_id: int, src_conv_id: str, src_seq: int) -> bool:
+    """Record that an EXISTING fact was restated in another conversation turn — the 1:N
+    mention the dedup used to drop silently (SPEC §1). Invisible metadata: no new fact, no
+    new confirmation, the user-facing proposal behaviour is unchanged. Returns True if a
+    mention row was written.
+
+    DECISION (a) — attach ONLY to a fact already `origin='conversation'`. A `user`/`unknown`
+    fact keeps its origin and its zero mention rows, so (i) the biconditional holds without
+    silently flipping `user → conversation`, and (ii) "you added this directly" stays true.
+    The only thing dropped is the signal that a user-added fact was ALSO said in chat, which
+    does not affect deletion honesty. (Promoting user→conversation is the alternative; this is
+    a product call — see the spec note.) CALLER MUST be human-gated: a peer restating a fact
+    must neither read memory nor write a mention."""
+    with closing(get_db()) as db:
+        row = db.execute("SELECT origin FROM memory WHERE id=?", (mem_id,)).fetchone()
+        if row is None or row[0] != "conversation":
+            return False
+        cur = db.execute(
+            "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq) VALUES(?,?,?)",
+            (mem_id, src_conv_id, src_seq),
+        )
+        db.commit()
+        return cur.rowcount > 0
 
 
 def list_all() -> list[dict]:
     """Every fact Vokter holds, newest first — the whole of what it knows about you."""
     with closing(get_db()) as db:
         rows = db.execute(
-            "SELECT id, content, source, created_at, confidence, core, health, pinned FROM memory"
+            "SELECT id, content, source, created_at, confidence, core, health, pinned, origin FROM memory"
             " ORDER BY created_at DESC, id DESC"
         ).fetchall()
     return [{"id": r[0], "content": r[1], "source": r[2], "created_at": r[3],
-             "confidence": r[4], "core": r[5], "health": r[6], "pinned": r[7]} for r in rows]
+             "confidence": r[4], "core": r[5], "health": r[6], "pinned": r[7],
+             "origin": r[8]} for r in rows]
 
 
 def edit(mem_id: int, content: str) -> bool:

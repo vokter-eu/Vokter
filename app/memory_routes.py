@@ -94,7 +94,9 @@ async def memory_add(item: MemoryIn, x_vokter_human_session: str | None = Header
     # else falls back to 'told'. Storing here is ALWAYS an explicit user action —
     # the 2c chip's [Remember]/[Edit], or the review window's typed add.
     source = item.source if item.source in ("told", "learned") else "told"
-    row = memory.add(content, source=source, confidence=item.confidence)
+    # Provenance (SPEC §1): a direct UI/typed add is origin='user' — the user added it themselves,
+    # zero conversation mentions, rendered as "You added this on <date>." (never a fabricated source).
+    row = memory.add(content, source=source, confidence=item.confidence, origin="user")
     asyncio.create_task(memory.embed_pending())   # A1: embed the new fact in the background
     return row
 
@@ -180,8 +182,22 @@ async def memory_suggest(item: SuggestIn,
     context = (_recent_user_context(item.conversation_id, message)
                if item.conversation_id else [])
     proposed = await memory.extract_candidate(message, context=context)
-    existing = {_norm(m["content"]) for m in memory.list_all()}
-    suggestions = [f for f in proposed if _norm(f) not in existing]
+    # Map normalised content -> fact id, so a dedup hit can RECORD the restatement as a 1:N mention
+    # instead of dropping it silently (SPEC §1): a fact said again in THIS conversation gains a
+    # provenance row for this turn, so a later "forget facts learned only here" counts honestly.
+    # Invisible metadata — no new fact, no re-confirm, the proposal behaviour is unchanged.
+    existing = {_norm(m["content"]): m["id"] for m in memory.list_all()}
+    src_seq = (memory.originating_user_seq(item.conversation_id, message)
+               if item.conversation_id else None)
+    suggestions = []
+    for f in proposed:
+        mid = existing.get(_norm(f))
+        if mid is None:
+            suggestions.append(f)                     # genuinely new → propose it
+        elif item.conversation_id and src_seq is not None:
+            # Dedup hit. record_mention attaches ONLY to an already-'conversation' fact (decision a),
+            # so a 'user'/'unknown' fact keeps its origin and zero mentions. Human-gated above.
+            memory.record_mention(mid, item.conversation_id, src_seq)
     return {"suggestions": suggestions}
 
 
