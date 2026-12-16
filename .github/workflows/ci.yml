@@ -16,6 +16,21 @@ on:
   pull_request:
 
 jobs:
+  # Tripwire: GitHub Pages drops the vokterai.com custom domain the moment a
+  # commit removes or changes docs/CNAME, and main gets pushed often. This
+  # fails the build if the file isn't exactly the domain — a repo check only,
+  # no network, no schedule. On a PR it catches the removal before merge.
+  cname-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docs/CNAME must pin vokterai.com
+        run: |
+          test "$(cat docs/CNAME)" = "vokterai.com" || {
+            echo "::error file=docs/CNAME::docs/CNAME must contain exactly 'vokterai.com' — removing or changing it makes GitHub Pages drop the custom domain and vokterai.com goes dead"
+            exit 1
+          }
+
   suite:
     runs-on: ubuntu-latest
     timeout-minutes: 30
