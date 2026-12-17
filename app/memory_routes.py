@@ -119,6 +119,57 @@ async def memory_add(item: MemoryIn, x_vokter_human_session: str | None = Header
     return row
 
 
+# ─── Restore-point routes — LITERAL paths, registered BEFORE the parameterized /{mem_id} routes ───
+# FastAPI matches routes in registration order: a literal `/api/memory/restore-points` MUST precede
+# `/api/memory/{mem_id}` or the param route eats "restore-points" as {mem_id} (a route SHADOW — it made
+# DELETE .../restore-points return 422 int-parse, breaking the primary retention control). Keep these ABOVE.
+# tests/route_shadow_test.py pins this: it fails on ROUTING (a literal behind a param sibling), not functions.
+@router.get("/api/memory/restore-points")
+def restore_points_list(x_vokter_human_session: str | None = Header(default=None)):
+    """The Settings → Memory restore-point list (SPEC §1). Human-gated (a peer/agent never lists deleted
+    material about the user — the C2a oracle). D4-fail-closed: a read error RAISES (500), never an empty
+    list, so a failure is never mistaken for 'no restore points'."""
+    _require_human(x_vokter_human_session)
+    try:
+        points = memory_export.list_points()
+    except OSError:
+        raise HTTPException(500, "could not read restore points")
+    return {"restore_points": [
+        {"id": p["dir"], "created_ts": p["created_ts"], "label": p["label"],
+         "n_facts": p["n_facts"]} for p in points]}
+
+
+class RestorePointRef(BaseModel):
+    id: str            # the restore point's directory, as returned by the list
+
+
+@router.post("/api/memory/restore-points/restore")
+async def restore_points_restore(ref: RestorePointRef,
+                                  x_vokter_human_session: str | None = Header(default=None)):
+    """Re-insert a restore point's facts (SPEC §1). Human-gated. Idempotent (memory_export.restore skips
+    facts already present), so a double-restore is a no-op. The point itself is NOT deleted by a restore."""
+    _require_human(x_vokter_human_session)
+    if memory_export.read_meta(ref.id) is None:
+        raise HTTPException(404, "restore point not found")
+    with closing(get_db()) as db:
+        restored = memory_export.restore(ref.id, db)
+        db.commit()
+    with closing(get_db()) as db:          # re-derive entities from the restored facts (deterministic)
+        entities.reindex(db)
+    asyncio.create_task(memory.embed_pending())
+    return {"ok": True, "restored": restored}
+
+
+@router.delete("/api/memory/restore-points")
+def restore_points_delete(ref: RestorePointRef,
+                          x_vokter_human_session: str | None = Header(default=None)):
+    """Hand-delete one restore point (SPEC §1 — the primary retention control). Human-gated."""
+    _require_human(x_vokter_human_session)
+    if not memory_export.delete_point(ref.id):
+        raise HTTPException(404, "restore point not found")
+    return {"ok": True}
+
+
 @router.patch("/api/memory/{mem_id}")
 async def memory_edit(mem_id: int, item: MemoryIn, x_vokter_human_session: str | None = Header(default=None)):
     _require_human(x_vokter_human_session)
@@ -172,52 +223,6 @@ def memory_forget_all(confirm: bool = False,
     # encrypted exports of the facts it claimed to erase — a backdoor defeating the strongest delete.
     purged = memory_export.purge_all()
     return {"ok": True, "forgotten": removed, "restore_points_purged": purged}
-
-
-@router.get("/api/memory/restore-points")
-def restore_points_list(x_vokter_human_session: str | None = Header(default=None)):
-    """The Settings → Memory restore-point list (SPEC §1). Human-gated (a peer/agent never lists deleted
-    material about the user — the C2a oracle). D4-fail-closed: a read error RAISES (500), never an empty
-    list, so a failure is never mistaken for 'no restore points'."""
-    _require_human(x_vokter_human_session)
-    try:
-        points = memory_export.list_points()
-    except OSError:
-        raise HTTPException(500, "could not read restore points")
-    return {"restore_points": [
-        {"id": p["dir"], "created_ts": p["created_ts"], "label": p["label"],
-         "n_facts": p["n_facts"]} for p in points]}
-
-
-class RestorePointRef(BaseModel):
-    id: str            # the restore point's directory, as returned by the list
-
-
-@router.post("/api/memory/restore-points/restore")
-async def restore_points_restore(ref: RestorePointRef,
-                                  x_vokter_human_session: str | None = Header(default=None)):
-    """Re-insert a restore point's facts (SPEC §1). Human-gated. Idempotent (memory_export.restore skips
-    facts already present), so a double-restore is a no-op. The point itself is NOT deleted by a restore."""
-    _require_human(x_vokter_human_session)
-    if memory_export.read_meta(ref.id) is None:
-        raise HTTPException(404, "restore point not found")
-    with closing(get_db()) as db:
-        restored = memory_export.restore(ref.id, db)
-        db.commit()
-    with closing(get_db()) as db:          # re-derive entities from the restored facts (deterministic)
-        entities.reindex(db)
-    asyncio.create_task(memory.embed_pending())
-    return {"ok": True, "restored": restored}
-
-
-@router.delete("/api/memory/restore-points")
-def restore_points_delete(ref: RestorePointRef,
-                          x_vokter_human_session: str | None = Header(default=None)):
-    """Hand-delete one restore point (SPEC §1 — the primary retention control). Human-gated."""
-    _require_human(x_vokter_human_session)
-    if not memory_export.delete_point(ref.id):
-        raise HTTPException(404, "restore point not found")
-    return {"ok": True}
 
 
 @router.post("/api/memory/suggest")
