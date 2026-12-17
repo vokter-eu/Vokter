@@ -96,12 +96,18 @@ def _origin(mid):
 
 
 def _assert_invariant(tag):
-    """The keystone: for EVERY fact, origin=='conversation' iff it has ≥1 mention row."""
+    """The keystone, pinned to option (1): origin=='conversation' ⟺ EXACTLY ONE is_origin=1 row (and ≥1
+    mention); every other origin (user/unknown/source-deleted) ⟺ ZERO memory_provenance rows."""
     with closing(db.get_db()) as d:
         for mid, origin in d.execute("SELECT id, origin FROM memory").fetchall():
             n = d.execute("SELECT COUNT(*) FROM memory_provenance WHERE memory_id=?", (mid,)).fetchone()[0]
-            if (origin == "conversation") != (n >= 1):
-                _fail(f"[{tag}] invariant broken: id={mid} origin={origin!r} mentions={n}")
+            anchors = d.execute(
+                "SELECT COUNT(*) FROM memory_provenance WHERE memory_id=? AND is_origin=1", (mid,)).fetchone()[0]
+            if origin == "conversation":
+                if anchors != 1 or n < 1:
+                    _fail(f"[{tag}] invariant broken: id={mid} 'conversation' but anchors={anchors}, mentions={n}")
+            elif n != 0:
+                _fail(f"[{tag}] invariant broken: id={mid} origin={origin!r} but has {n} mention rows")
 
 
 # ============================================================================
@@ -295,8 +301,61 @@ if memory.originating_user_seq("cx", "peer injected secret") is not None:
     _fail("originating_user_seq cited a peer (human_owned=0) turn — oracle leak")
 print("6. oracle OK — only the human's own turn is citable as provenance (human_owned-scoped)")
 
-print("\nOK — provenance HALF 1: schema migrates both births (memory + memory_provenance, incl. "
-      "is_origin) to one identical shape, origin is a total enum populated at every write, the 1:N "
-      "dedup mention grows honestly as a restatement (is_origin=0) over a single is_origin=1 anchor, "
-      "delete cascades, and the invariant `origin=conversation ⟺ ≥1 mention` holds after "
-      "add/dedup/delete. (forget-path transitions §4.3/4.4/4.5 arrive with HALF 2.)")
+# ============================================================================
+# 7. TOMBSTONE + RE-HOME (HALF 2, SPEC §4.9) — deleting the ORIGIN conversation of a surviving fact
+#    re-homes its anchor to the earliest surviving mention; a fact with no mention left tombstones.
+# ============================================================================
+_use_fresh_db()
+with closing(db.get_db()) as d:
+    # Human turns (explicit global seq; ts chosen to exercise the (ts, conv_id, seq) ordering).
+    for seq, conv, ts in [(1, "Y", 100.0), (2, "Z", 200.0), (3, "W", 150.0),  # F: origin Y, restated Z & W
+                          (4, "Y", 110.0),                                     # G: origin Y, never restated
+                          (5, "Y", 120.0), (6, "A", 300.0), (7, "B", 300.0)]:  # H: origin Y, tie in A & B
+        d.execute("INSERT INTO conversations(seq, conv_id, role, content, ts, human_owned) "
+                  "VALUES(?,?,?,?,?,1)", (seq, conv, "user", f"turn {seq}", ts))
+    d.commit()
+F = memory.add("I am vegetarian", origin="conversation", src_conv_id="Y", src_seq=1)
+memory.record_mention(F["id"], "Z", 2)
+memory.record_mention(F["id"], "W", 3)            # F now: anchor Y/1, restatements Z/2 (ts200), W/3 (ts150)
+G = memory.add("I like hiking", origin="conversation", src_conv_id="Y", src_seq=4)  # Y only, never restated
+H = memory.add("I drive a Saab", origin="conversation", src_conv_id="Y", src_seq=5)
+memory.record_mention(H["id"], "A", 6)
+memory.record_mention(H["id"], "B", 7)            # H restatements tie on ts=300 → (conv_id,seq) breaks it
+
+# Delete conversation Y (mirror the route: drop Y's conversation rows, then run the provenance transaction).
+with closing(db.get_db()) as d:
+    d.execute("DELETE FROM conversations WHERE conv_id='Y' AND human_owned=1")
+    memory.forget_conversation_provenance(d, "Y")
+    d.commit()
+
+# F: survives, still 'conversation', anchor re-homed to the EARLIEST surviving mention W (ts150 < Z ts200).
+if _origin(F["id"]) != "conversation":
+    _fail(f"re-home: F should stay 'conversation', got {_origin(F['id'])!r}")
+f_rows = _prov_rows(F["id"])
+if sorted(f_rows) != sorted([("Z", 2, 0), ("W", 3, 1)]):
+    _fail(f"re-home: F anchor not moved to earliest-by-ts (W/3), got {f_rows}")
+if sum(r[2] for r in f_rows) != 1:
+    _fail(f"re-home: F must keep EXACTLY ONE is_origin=1 row, got {f_rows}")
+# The different-door failure is CLOSED: a later "forget everything learned in W" now reaches F.
+with closing(db.get_db()) as d:
+    reach = d.execute("SELECT memory_id FROM memory_provenance WHERE src_conv_id='W' AND is_origin=1").fetchall()
+if F["id"] not in [r[0] for r in reach]:
+    _fail("re-home: F is NOT reachable by the forget query after re-home (the exact failure is_origin closes)")
+# G: no surviving mention → tombstone to 'source-deleted', zero rows.
+if _origin(G["id"]) != "source-deleted" or _mentions(G["id"]) != 0:
+    _fail(f"tombstone: G should be 'source-deleted' with 0 rows, got {_origin(G['id'])!r}/{_mentions(G['id'])}")
+# H: tie on ts=300 broken deterministically by (conv_id, seq) → A/6 wins over B/7.
+h_rows = _prov_rows(H["id"])
+if sorted(h_rows) != sorted([("A", 6, 1), ("B", 7, 0)]):
+    _fail(f"re-home tie-break: H anchor should be A/6 (conv_id 'A' < 'B'), got {h_rows}")
+_assert_invariant("after tombstone + re-home")
+print("7. tombstone + re-home OK — anchor moves to earliest surviving mention (ts, then conv_id/seq), "
+      "forget stays reachable, no-mention fact → source-deleted, invariant holds")
+
+print("\nOK — provenance: schema migrates both births (memory + memory_provenance, incl. is_origin) to "
+      "one identical shape; origin is a total enum populated at every write; the 1:N dedup mention grows "
+      "as a restatement (is_origin=0) over a single is_origin=1 anchor; delete cascades; deleting the "
+      "ORIGIN conversation RE-HOMES the anchor to the earliest surviving mention (keeping forget "
+      "reachable) and tombstones a no-mention fact to source-deleted; and the invariant "
+      "`origin=conversation ⟺ exactly one is_origin=1 row` holds after add/dedup/delete/tombstone. "
+      "(HALF 2 opt-in 'also forget' DELETE + targeted export + Settings surface still to come.)")

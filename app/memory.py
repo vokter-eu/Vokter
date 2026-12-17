@@ -367,6 +367,47 @@ def record_mention(mem_id: int, src_conv_id: str, src_seq: int) -> bool:
         return cur.rowcount > 0
 
 
+def forget_conversation_provenance(db, conv_id: str) -> None:
+    """Tombstone side of deleting conversation `conv_id` (SPEC §1, HALF 2). Runs in the CALLER's open
+    transaction so the whole conversation-delete is ATOMIC — a crash mid-way rolls back, never leaving a
+    fact anchored-nowhere-yet-'conversation'. Non-destructive to facts (this is the default KEEP path;
+    the opt-in "also forget" DELETE is a separate branch).
+
+    Three steps, in order:
+      1. RE-HOME — a surviving fact that loses its is_origin=1 anchor (its creating turn was in `conv_id`)
+         gets the EARLIEST surviving mention promoted to the anchor, so it stays reachable by the forget
+         query. "Earliest" is a TOTAL order — (conversations.ts, src_conv_id, src_seq) — so the pick is
+         fully deterministic (ts is the turn time; (conv_id, seq) uniquely identifies a turn → no ties).
+         is_origin is an INTERNAL forget-mechanism flag; re-homing it does NOT claim the fact was learned
+         at the new conversation (the "why" rendering lists mentions, it makes no origin claim).
+      2. Drop THIS conversation's mention rows.
+      3. TOMBSTONE — any conversation fact left with no mention at all flips to 'source-deleted' (the
+         last-source-gone case; a fact learned here and never restated lands here, correctly: no
+         conversation remains where it was said, so only Settings → Memory can delete it now)."""
+    # Facts whose anchor lives in this conversation (they will lose it in step 2).
+    losing = [r[0] for r in db.execute(
+        "SELECT memory_id FROM memory_provenance WHERE src_conv_id=? AND is_origin=1", (conv_id,)
+    ).fetchall()]
+    # Step 2 first (drop this conversation's mentions), so step 1 re-homes only onto SURVIVING rows.
+    db.execute("DELETE FROM memory_provenance WHERE src_conv_id=?", (conv_id,))
+    # Step 1 (re-home) — for each fact that just lost its anchor but still has a mention elsewhere.
+    for mid in losing:
+        row = db.execute(
+            "SELECT p.src_conv_id, p.src_seq FROM memory_provenance p "
+            "JOIN conversations c ON c.conv_id=p.src_conv_id AND c.seq=p.src_seq AND c.human_owned=1 "
+            "WHERE p.memory_id=? "
+            "ORDER BY c.ts ASC, p.src_conv_id ASC, p.src_seq ASC LIMIT 1", (mid,)
+        ).fetchone()
+        if row is not None:
+            db.execute(
+                "UPDATE memory_provenance SET is_origin=1 WHERE memory_id=? AND src_conv_id=? AND src_seq=?",
+                (mid, row[0], row[1]))
+    # Step 3 (tombstone) — a conversation fact with no mention left is honestly 'source-deleted'.
+    db.execute(
+        "UPDATE memory SET origin='source-deleted' WHERE origin='conversation' "
+        "AND NOT EXISTS (SELECT 1 FROM memory_provenance p WHERE p.memory_id=memory.id)")
+
+
 def list_all() -> list[dict]:
     """Every fact Vokter holds, newest first — the whole of what it knows about you."""
     with closing(get_db()) as db:

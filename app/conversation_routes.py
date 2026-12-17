@@ -21,6 +21,7 @@ from contextlib import closing
 
 from fastapi import APIRouter, Header, HTTPException
 
+import memory
 from chat import is_local_human_session
 from db import get_db
 
@@ -87,11 +88,20 @@ def conversation_get(conv_id: str, x_vokter_human_session: str | None = Header(d
 
 @router.delete("/api/conversations/{conv_id}")
 def conversation_delete(conv_id: str, x_vokter_human_session: str | None = Header(default=None)):
-    """Delete THIS conversation's rows only (human_owned=1). Facts in `memory` are NOT touched (D3.1) —
-    they have no conv_id, so there is nothing to cascade; the UI says so at the point of deletion."""
+    """Delete THIS conversation's rows (human_owned=1) and maintain fact PROVENANCE in the SAME
+    transaction (SPEC_memory_entities_provenance_v1 §1, HALF 2). The facts themselves are KEPT (the
+    default keep-path, honouring decision 2 / the shipped D3.1 "facts stay" promise) — but their
+    provenance is now updated so "why do you think X" and a later forget stay honest: this conversation's
+    mention rows are dropped, a surviving fact that loses its originating turn here is RE-HOMED to its
+    earliest surviving mention, and a fact with no mention left flips to 'source-deleted'. One
+    transaction, so a crash can never leave a fact anchored-nowhere-yet-'conversation'.
+
+    (The opt-in "also forget the facts I learned only here" DELETE + its targeted encrypted restore point
+    is a separate HALF-2 branch; this route is the non-destructive keep-path.)"""
     _require_human(x_vokter_human_session)
     with closing(get_db()) as db:
         cur = db.execute(
             "DELETE FROM conversations WHERE conv_id = ? AND human_owned = 1", (conv_id,))
+        memory.forget_conversation_provenance(db, conv_id)
         db.commit()
     return {"deleted": cur.rowcount, "conversation_id": conv_id}
