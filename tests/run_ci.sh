@@ -75,6 +75,8 @@ run memory_budget_test
 run migration_test
 # ── fact provenance (origin enum + 1:N mentions) — schema + write-path half (SPEC §4, half 1) ──
 run memory_provenance_test
+# ── dedup key MUST stay exact normalized equality (protects the FORGET guarantee, not just dedup) ──
+run dedup_key_is_rulebased_test
 # ── secret non-leakage probe ──
 run secret_leakage_probe_test
 # ── input-edge credential redaction: unit, door coverage, and the echo-stub 6-channel probe ──

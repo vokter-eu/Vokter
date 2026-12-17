@@ -367,6 +367,35 @@ def record_mention(mem_id: int, src_conv_id: str, src_seq: int) -> bool:
         return cur.rowcount > 0
 
 
+def exclusive_delete_set(db, conv_id: str) -> list[int]:
+    """The "also forget" delete set (SPEC §1, pinned 2026-12-17): facts with an is_origin=1 row in
+    `conv_id` AND NO memory_provenance row in any OTHER conversation. A fact anchored here but restated
+    in a conversation the user is KEEPING is excluded — it stays alive (and re-homes), honouring
+    decision 1 and the dialog's "facts you also mentioned elsewhere are kept". EXCLUSIVE means exclusive,
+    not anchored: delete-by-anchor alone would kill a fact live elsewhere."""
+    return [r[0] for r in db.execute(
+        "SELECT p.memory_id FROM memory_provenance p "
+        "WHERE p.src_conv_id=? AND p.is_origin=1 "
+        "  AND NOT EXISTS (SELECT 1 FROM memory_provenance q "
+        "                   WHERE q.memory_id=p.memory_id AND q.src_conv_id<>?)",
+        (conv_id, conv_id)).fetchall()]
+
+
+def rows_for_export(db, mem_ids: list[int]) -> tuple[list, list]:
+    """Full `memory` rows + their `memory_provenance` rows for the restore point (SPEC §1) — read BEFORE
+    the delete so the targeted export holds exactly what is about to be removed. Returns (facts, prov)."""
+    if not mem_ids:
+        return [], []
+    marks = ",".join("?" * len(mem_ids))
+    facts = db.execute(
+        f"SELECT id, content, source, created_at, core, health, pinned, confidence, origin "
+        f"FROM memory WHERE id IN ({marks})", mem_ids).fetchall()
+    prov = db.execute(
+        f"SELECT memory_id, src_conv_id, src_seq, is_origin FROM memory_provenance "
+        f"WHERE memory_id IN ({marks})", mem_ids).fetchall()
+    return facts, prov
+
+
 def forget_conversation_provenance(db, conv_id: str) -> None:
     """Tombstone side of deleting conversation `conv_id` (SPEC §1, HALF 2). Runs in the CALLER's open
     transaction so the whole conversation-delete is ATOMIC — a crash mid-way rolls back, never leaving a

@@ -352,10 +352,84 @@ _assert_invariant("after tombstone + re-home")
 print("7. tombstone + re-home OK — anchor moves to earliest surviving mention (ts, then conv_id/seq), "
       "forget stays reachable, no-mention fact → source-deleted, invariant holds")
 
+# ============================================================================
+# 8. "ALSO FORGET" — exclusive delete set + targeted encrypted restore point (HALF 2 part 2, SPEC §4.5/§4b.5).
+# ============================================================================
+import memory_export  # noqa: E402
+
+_use_fresh_db()
+_backups = os.path.join(_TMP, "backups")
+with closing(db.get_db()) as d:
+    for seq, conv, ts in [(1, "A", 100.0), (2, "B", 110.0), (3, "A", 120.0),
+                          (4, "A", 130.0), (5, "C", 140.0)]:
+        d.execute("INSERT INTO conversations(seq, conv_id, role, content, ts, human_owned) "
+                  "VALUES(?,?,?,?,?,1)", (seq, conv, "user", f"turn {seq}", ts))
+    d.commit()
+G = memory.add("learned only in A", origin="conversation", src_conv_id="A", src_seq=1)   # A only → forget
+Fx = memory.add("anchored in B", origin="conversation", src_conv_id="B", src_seq=2)
+memory.record_mention(Fx["id"], "A", 3)                                                  # restated in A (keep)
+K = memory.add("anchored in A but said in C too", origin="conversation", src_conv_id="A", src_seq=4)
+memory.record_mention(K["id"], "C", 5)                                                   # restated in C (keep)
+
+# Exclusive delete set for A = {G} only. F is anchored in B; K is restated in a KEPT conv (C).
+with closing(db.get_db()) as d:
+    dset = memory.exclusive_delete_set(d, "A")
+if dset != [G["id"]]:
+    _fail(f"exclusive delete set for A should be exactly [G]={[G['id']]}, got {dset} "
+          "(delete-by-anchor would wrongly include K; a 1:1 model would include F)")
+
+# Targeted restore point: write it, then assert it holds EXACTLY the delete set and nothing else.
+with closing(db.get_db()) as d:
+    facts, prov = memory.rows_for_export(d, dset)
+point = memory_export.write_restore_point(facts, prov, label="turn 1", conv_id="A",
+                                          backups_dir=_backups, ts=1234.5)
+if not os.path.isfile(os.path.join(point, "export.db")):
+    _fail("restore point export.db not present after write")
+if os.path.exists(os.path.join(point, ".export.db.tmp")):
+    _fail("temp file left behind — write is not complete-or-absent (os.replace should consume it)")
+# The restore point holds facts the user asked to FORGET — "it's encrypted" is the core privacy claim,
+# so enforce it (like §0 does for the main DB): the file on disk must NOT be plaintext SQLite.
+with open(os.path.join(point, "export.db"), "rb") as _fh:
+    if _fh.read(16).startswith(b"SQLite format 3"):
+        _fail("restore point is PLAINTEXT on disk — SQLCipher not active; the privacy claim is FALSE")
+meta = memory_export.read_meta(point)
+if meta.get("n_facts") != "1" or meta.get("source_conv_id") != "A" or meta.get("label") != "turn 1":
+    _fail(f"restore point meta wrong: {meta}")
+with closing(memory_export._keyed(os.path.join(point, "export.db"))) as ex:
+    xf = ex.execute("SELECT orig_id, content FROM memory").fetchall()
+    xp = ex.execute("SELECT memory_orig_id, src_conv_id, src_seq, is_origin FROM memory_provenance").fetchall()
+if xf != [(G["id"], "learned only in A")]:
+    _fail(f"restore point must hold EXACTLY the delete-set fact (G) and nothing else, got {xf}")
+if sorted(xp) != sorted([(G["id"], "A", 1, 1)]):
+    _fail(f"restore point must hold EXACTLY G's provenance, got {xp}")
+# Complete-or-absent: a dir with only a temp (crash before os.replace) is NOT a restore point.
+_halfdir = os.path.join(_backups, "half")
+os.makedirs(_halfdir)
+open(os.path.join(_halfdir, ".export.db.tmp"), "wb").close()
+if memory_export.read_meta(_halfdir) is not None:
+    _fail("a half-written point (only .tmp, no export.db) was mistaken for a restore point")
+
+# Now perform the forget exactly as the route does: delete the set, delete conv A, re-home the rest.
+with closing(db.get_db()) as d:
+    d.execute("DELETE FROM memory WHERE id IN (%s)" % ",".join("?" * len(dset)), dset)
+    d.execute("DELETE FROM conversations WHERE conv_id='A' AND human_owned=1")
+    memory.forget_conversation_provenance(d, "A")
+    d.commit()
+if _origin(G["id"]) is not None:
+    _fail("forget: G (learned only in A) should be DELETED")
+if _origin(Fx["id"]) != "conversation" or [r for r in _prov_rows(Fx["id"]) if r[2] == 1] != [("B", 2, 1)]:
+    _fail(f"forget: F (anchored in B) must survive with its B anchor intact, got {_prov_rows(Fx['id'])}")
+if _origin(K["id"]) != "conversation" or [r for r in _prov_rows(K["id"]) if r[2] == 1] != [("C", 5, 1)]:
+    _fail(f"forget: K (said in kept conv C) must survive and re-home its anchor to C, got {_prov_rows(K['id'])}")
+_assert_invariant("after also-forget")
+print("8. also-forget OK — exclusive delete set is {learned-only-here}; targeted restore point holds "
+      "EXACTLY that set (complete-or-absent); facts said elsewhere survive + re-home; invariant holds")
+
 print("\nOK — provenance: schema migrates both births (memory + memory_provenance, incl. is_origin) to "
       "one identical shape; origin is a total enum populated at every write; the 1:N dedup mention grows "
       "as a restatement (is_origin=0) over a single is_origin=1 anchor; delete cascades; deleting the "
       "ORIGIN conversation RE-HOMES the anchor to the earliest surviving mention (keeping forget "
       "reachable) and tombstones a no-mention fact to source-deleted; and the invariant "
-      "`origin=conversation ⟺ exactly one is_origin=1 row` holds after add/dedup/delete/tombstone. "
-      "(HALF 2 opt-in 'also forget' DELETE + targeted export + Settings surface still to come.)")
+      "`origin=conversation ⟺ exactly one is_origin=1 row` holds after add/dedup/delete/tombstone; and "
+      "'also forget' deletes EXACTLY the learned-only-here set behind a targeted complete-or-absent "
+      "restore point, keeping facts said elsewhere. (HALF 2 restore + Settings surface still to come.)")
