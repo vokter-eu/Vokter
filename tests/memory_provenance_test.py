@@ -71,9 +71,22 @@ def _schema(path):
         return c.execute("PRAGMA table_info(memory)").fetchall()
 
 
+def _prov_schema(path):
+    with closing(_raw(path)) as c:
+        return c.execute("PRAGMA table_info(memory_provenance)").fetchall()
+
+
 def _mentions(mid):
     with closing(db.get_db()) as d:
         return d.execute("SELECT COUNT(*) FROM memory_provenance WHERE memory_id=?", (mid,)).fetchone()[0]
+
+
+def _prov_rows(mid):
+    """(src_conv_id, src_seq, is_origin) rows for a fact, oldest seq first."""
+    with closing(db.get_db()) as d:
+        return d.execute(
+            "SELECT src_conv_id, src_seq, is_origin FROM memory_provenance WHERE memory_id=? "
+            "ORDER BY src_seq", (mid,)).fetchall()
 
 
 def _origin(mid):
@@ -118,7 +131,12 @@ if _names[-1] != "origin":
 _o = next(c for c in fresh_cols if c[1] == "origin")        # (cid, name, type, notnull, dflt, pk)
 if _o[2] != "TEXT" or _o[3] != 1 or "unknown" not in (_o[4] or ""):
     _fail(f"fresh CREATE: origin decl wrong — type={_o[2]} notnull={_o[3]} dflt={_o[4]!r}")
-print("F. fresh-DB schema OK — origin TEXT NOT NULL DEFAULT 'unknown', declared LAST")
+# memory_provenance carries is_origin (SPEC §1 — the forget key's structural anchor): INTEGER NOT NULL DEFAULT 0.
+_io = next((c for c in _prov_schema(_fresh_path) if c[1] == "is_origin"), None)
+if _io is None or _io[2] != "INTEGER" or _io[3] != 1 or str(_io[4] or "").strip() != "0":
+    _fail(f"fresh CREATE: memory_provenance.is_origin decl wrong — {_io}")
+print("F. fresh-DB schema OK — origin TEXT NOT NULL DEFAULT 'unknown' (LAST); provenance.is_origin "
+      "INTEGER NOT NULL DEFAULT 0")
 
 # ============================================================================
 # 1. MIGRATION on a populated OLD-schema DB + fresh==migrated (hermetic mirror of §4b.1b).
@@ -153,11 +171,15 @@ if prov != 0:
     _fail(f"memory_provenance should be EMPTY after migration, has {prov} rows")
 if veg_id not in hit:
     _fail("post-migration FTS MATCH 'vegetarian' did not find the migrated fact")
-# fresh == migrated, column-for-column (the divergence §4b.1b guards, caught hermetically)
+# fresh == migrated, column-for-column (the divergence §4b.1b guards, caught hermetically) —
+# for BOTH the memory table and the memory_provenance table (incl. the new is_origin column).
 if _schema(_mig_path) != fresh_cols:
     _fail(f"migrated schema DIVERGES from fresh:\n fresh   ={fresh_cols}\n migrated={_schema(_mig_path)}")
+if _prov_schema(_mig_path) != _prov_schema(_fresh_path):
+    _fail("migrated memory_provenance schema DIVERGES from fresh (is_origin birth mismatch):\n"
+          f" fresh   ={_prov_schema(_fresh_path)}\n migrated={_prov_schema(_mig_path)}")
 print(f"1. migration OK — {n_after} facts survive as 'unknown' (0 mentions), FTS finds them, "
-      "schema == fresh")
+      "memory + provenance schema == fresh")
 
 # ============================================================================
 # 2. INTERRUPTED migration: ADD COLUMN ran, CREATE TABLE did NOT (crash between) → get_db heals.
@@ -175,6 +197,29 @@ if "memory_provenance_conv_idx" not in idx:
 print("2. interrupted migration OK — get_db() created the table + index, no duplicate-column error")
 
 # ============================================================================
+# 2b. is_origin ALTER-guard: a memory_provenance born under an earlier HALF-1 build (no is_origin)
+#     gains the column on open, and the result matches the fresh birth (both-births for the table).
+# ============================================================================
+_p2b_path = _use_fresh_db()
+with closing(_raw(_p2b_path)) as c:
+    c.execute(_OLD_MEMORY)
+    c.execute("ALTER TABLE memory ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown'")
+    c.execute("""CREATE TABLE memory_provenance (
+        memory_id INTEGER NOT NULL REFERENCES memory(id) ON DELETE CASCADE,
+        src_conv_id TEXT NOT NULL, src_seq INTEGER NOT NULL,
+        PRIMARY KEY (memory_id, src_conv_id, src_seq))""")       # the pre-is_origin shape
+    c.commit()
+    if any(col[1] == "is_origin" for col in c.execute("PRAGMA table_info(memory_provenance)").fetchall()):
+        _fail("fixture precondition wrong — forged provenance table already has is_origin")
+with closing(db.get_db()) as d:                      # ← the is_origin ALTER-guard runs here
+    pass
+if not any(col[1] == "is_origin" for col in _prov_schema(_p2b_path)):
+    _fail("is_origin ALTER-guard did not add is_origin to a pre-is_origin provenance table")
+if _prov_schema(_p2b_path) != _prov_schema(_fresh_path):
+    _fail("ALTER-migrated provenance schema diverges from fresh CREATE (is_origin both-births)")
+print("2b. is_origin ALTER-guard OK — pre-is_origin provenance table upgraded, schema == fresh")
+
+# ============================================================================
 # 3. WRITE-PATH population + the invariant on add().
 # ============================================================================
 _use_fresh_db()
@@ -185,6 +230,9 @@ user_fact = memory.add("I speak Catalan", origin="user")
 unk_fact  = memory.add("legacy fact")                       # default origin='unknown'
 if _origin(conv_fact["id"]) != "conversation" or _mentions(conv_fact["id"]) != 1:
     _fail("conversation add: expected origin='conversation' with exactly 1 mention")
+_cf_rows = _prov_rows(conv_fact["id"])              # the sole mention is the ORIGINATING one
+if _cf_rows != [("c1", 7, 1)]:
+    _fail(f"conversation add: originating mention not is_origin=1 — got {_cf_rows}")
 if _origin(user_fact["id"]) != "user" or _mentions(user_fact["id"]) != 0:
     _fail("user add: expected origin='user' with 0 mentions")
 if _origin(unk_fact["id"]) != "unknown" or _mentions(unk_fact["id"]) != 0:
@@ -205,6 +253,13 @@ print("3. write-path OK — conversation→1 mention, user/unknown→0, placehol
 added = memory.record_mention(conv_fact["id"], "c2", 3)      # restated in another conv
 if not added or _mentions(conv_fact["id"]) != 2:
     _fail("record_mention did not add a 2nd mention to the conversation fact")
+# The restatement is is_origin=0; the fact still has EXACTLY ONE is_origin=1 row (its creation turn).
+# This is the structural anchor the forget path keys on — a restatement can never forge an origin.
+_rows = _prov_rows(conv_fact["id"])
+if sorted(_rows) != sorted([("c1", 7, 1), ("c2", 3, 0)]):
+    _fail(f"restatement mention not is_origin=0 / origin row changed — got {_rows}")
+if sum(r[2] for r in _rows) != 1:
+    _fail(f"fact must have exactly one is_origin=1 row, found {sum(r[2] for r in _rows)}")
 if memory.record_mention(conv_fact["id"], "c2", 3):          # same (conv,seq) again
     _fail("record_mention is not idempotent (duplicate mention written)")
 if memory.record_mention(user_fact["id"], "c9", 1):          # decision (a): user fact untouched
@@ -212,7 +267,8 @@ if memory.record_mention(user_fact["id"], "c9", 1):          # decision (a): use
 if _origin(user_fact["id"]) != "user" or _mentions(user_fact["id"]) != 0:
     _fail("record_mention changed a 'user' fact's origin/mentions (must be inert)")
 _assert_invariant("after dedup mention")
-print("4. dedup-mention OK — 1:N grows on a conversation fact, idempotent, inert on user/unknown (dec. a)")
+print("4. dedup-mention OK — 1:N grows as is_origin=0, one is_origin=1 anchor, idempotent, inert on "
+      "user/unknown (dec. a)")
 
 # ============================================================================
 # 5. DELETE cascade — a forgotten fact drops its mentions (FK ON DELETE CASCADE), invariant holds.
@@ -239,7 +295,8 @@ if memory.originating_user_seq("cx", "peer injected secret") is not None:
     _fail("originating_user_seq cited a peer (human_owned=0) turn — oracle leak")
 print("6. oracle OK — only the human's own turn is citable as provenance (human_owned-scoped)")
 
-print("\nOK — provenance HALF 1: schema migrates both births to one identical shape, origin is a total "
-      "enum populated at every write, the 1:N dedup mention grows honestly, delete cascades, and the "
-      "invariant `origin=conversation ⟺ ≥1 mention` holds after add/dedup/delete. "
-      "(forget-path transitions §4.3/4.4/4.5 arrive with HALF 2.)")
+print("\nOK — provenance HALF 1: schema migrates both births (memory + memory_provenance, incl. "
+      "is_origin) to one identical shape, origin is a total enum populated at every write, the 1:N "
+      "dedup mention grows honestly as a restatement (is_origin=0) over a single is_origin=1 anchor, "
+      "delete cascades, and the invariant `origin=conversation ⟺ ≥1 mention` holds after "
+      "add/dedup/delete. (forget-path transitions §4.3/4.4/4.5 arrive with HALF 2.)")

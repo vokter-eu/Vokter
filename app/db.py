@@ -213,11 +213,26 @@ def get_db():
     conn.execute(
         """CREATE TABLE IF NOT EXISTS memory_provenance (
                memory_id   INTEGER NOT NULL REFERENCES memory(id) ON DELETE CASCADE,
-               src_conv_id TEXT    NOT NULL,   -- conversations.conv_id of the originating turn
-               src_seq     INTEGER NOT NULL,   -- conversations.seq of the originating USER turn
+               src_conv_id TEXT    NOT NULL,   -- conversations.conv_id of the mention
+               src_seq     INTEGER NOT NULL,   -- conversations.seq of the mention's USER turn
+               is_origin   INTEGER NOT NULL DEFAULT 0,  -- 1 = the turn that CREATED this fact; 0 = a restatement
                PRIMARY KEY (memory_id, src_conv_id, src_seq)
            )"""
     )
+    # `is_origin` (SPEC §1) distinguishes the ONE turn that created a fact (written by memory.add)
+    # from later restatements (written by the `_norm`-matched dedup in memory_suggest). The forget
+    # path keys "learned ONLY in conversation Y" off the is_origin=1 row ALONE, so forget correctness
+    # is independent of how noisy the dedup key is: a false `_norm` collision can only ever add a
+    # restatement (is_origin=0) row and can NEVER forge an origin row, so it cannot make a Y-only fact
+    # look multi-sourced and survive a forget it should not (the over-merge → under-forget leak). The
+    # originating row is written by a RULE at creation, not by a model-fed match — same spine as the
+    # rest of the layer, one level deeper. ALTER-guarded for a provenance table born under an earlier
+    # HALF-1 build that predates is_origin: such a table can exist ONLY in a pre-release internal DB
+    # (HALF 1 is unreleased), which is regenerated for the gate, so the DEFAULT-0 backfill never touches
+    # real user rows — the guard keeps the ALTER pattern consistent and the write-path INSERTs valid.
+    pcols = {r[1] for r in conn.execute("PRAGMA table_info(memory_provenance)").fetchall()}
+    if "is_origin" not in pcols:
+        conn.execute("ALTER TABLE memory_provenance ADD COLUMN is_origin INTEGER NOT NULL DEFAULT 0")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS memory_provenance_conv_idx ON memory_provenance(src_conv_id)"
     )

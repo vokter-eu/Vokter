@@ -11,6 +11,7 @@ Loopback-only, like the rest of the local API. The user sees and controls ALL of
 it — nothing is hidden.
 """
 import asyncio
+import re
 import unicodedata
 from contextlib import closing
 
@@ -41,9 +42,25 @@ class SuggestIn(BaseModel):
 
 
 def _norm(s: str) -> str:
-    """lowercase + strip accents — so dedupe ignores case/accents."""
+    """The dedup key — a DETERMINISTIC, RULE-BASED normal form, not a similarity score.
+
+    Normalizes FORM, never MEANING: lowercase, strip accents (NFKD + drop combining marks),
+    collapse internal whitespace, and strip trailing sentence punctuation — so "Es vegetariano."
+    and "es vegetariano" are ONE fact (the frequent real duplicate), while two genuinely different
+    assertions stay distinct. Case and accent folding are a BOUNDED, enumerable collision class
+    (e.g. es `papá`/`papa`, same shape as en `Polish`/`polish`); whitespace/punctuation stripping
+    is a pure under-merge reducer.
+
+    Do NOT "sharpen" this into an embedding/semantic-similarity threshold. That is an UNBOUNDED
+    merge (any two facts the model judges close collapse), and it would silently break the forget
+    guarantee: over-merging two different facts into one row's provenance makes "forget conversation
+    Y" miss a fact it should delete (over-merge → under-forget → a silent privacy leak, with no test
+    going red). See SPEC_memory_entities_provenance_v1 §1 "bounded vs unbounded". No stemming either
+    — it is the one cross-lemma over-merge vector in this family."""
     s = unicodedata.normalize("NFKD", s.strip().lower())
-    return "".join(c for c in s if not unicodedata.combining(c))
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"\s+", " ", s)                       # collapse internal whitespace runs → one space
+    return re.sub(r"[\s.!?…,;:·]+$", "", s)          # strip trailing whitespace + sentence punctuation
 
 
 def _recent_user_context(conv_id: str, message: str) -> list[str]:

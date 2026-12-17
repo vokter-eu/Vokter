@@ -298,10 +298,13 @@ def add(content: str, source: str = "told", confidence: float = 1.0, *,
         )
         new_id = cur.lastrowid
         if origin == "conversation":
-            # Same transaction as the fact — the invariant can never be observed broken.
+            # Same transaction as the fact — the invariant can never be observed broken. This is the
+            # ORIGINATING mention (is_origin=1): the turn that created the fact, written by this rule at
+            # creation, never by the model-fed dedup. The forget path keys "learned only here" off this
+            # row alone (SPEC §1), so a noisy dedup key can never make forget under-delete.
             db.execute(
-                "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq) "
-                "VALUES(?,?,?)",
+                "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq, is_origin) "
+                "VALUES(?,?,?,1)",
                 (new_id, src_conv_id, src_seq),
             )
         db.commit()
@@ -350,8 +353,14 @@ def record_mention(mem_id: int, src_conv_id: str, src_seq: int) -> bool:
         row = db.execute("SELECT origin FROM memory WHERE id=?", (mem_id,)).fetchone()
         if row is None or row[0] != "conversation":
             return False
+        # A RESTATEMENT (is_origin=0): this fact was said again, matched to an existing row by the
+        # `_norm` dedup key (memory_suggest). Restatements are NOT consulted by the forget "learned
+        # only here" decision — only the is_origin=1 originating row is — so a false `_norm` collision
+        # that writes a spurious restatement here can never cause a Y-only fact to survive a forget-Y
+        # (SPEC §1, over-merge → under-forget is structurally excluded). It stays honest metadata.
         cur = db.execute(
-            "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq) VALUES(?,?,?)",
+            "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq, is_origin) "
+            "VALUES(?,?,?,0)",
             (mem_id, src_conv_id, src_seq),
         )
         db.commit()
