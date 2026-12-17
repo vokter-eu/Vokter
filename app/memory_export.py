@@ -92,3 +92,120 @@ def read_meta(point_dir: str) -> dict | None:
         return None
     with closing(_keyed(path)) as c:
         return {k: v for k, v in c.execute("SELECT key, value FROM meta").fetchall()}
+
+
+def list_points(backups_dir=None) -> list[dict]:
+    """Every COMPLETE restore point, newest first — the Settings → Memory list (SPEC §1 retention).
+    Human-gating + oracle-safety + D4-fail-closed are the ROUTE's job; this is the raw read, and it
+    DOES let an OSError propagate (a read failure must surface as an error, never an empty list — §D4).
+    An incomplete dir (no export.db, read_meta None) is skipped, not an error — it is genuinely not a point."""
+    base = backups_dir or os.path.join(os.path.expanduser("~"), "vokter-backups")
+    if not os.path.isdir(base):
+        return []
+    points = []
+    for name in os.listdir(base):                     # OSError here propagates → route renders an error
+        d = os.path.join(base, name)
+        if not os.path.isdir(d):
+            continue
+        meta = read_meta(d)
+        if meta is None:
+            continue
+        points.append({"dir": d, "created_ts": float(meta.get("created_ts", "0") or 0),
+                       "label": meta.get("label", ""), "n_facts": int(meta.get("n_facts", "0") or 0),
+                       "source_conv_id": meta.get("source_conv_id", "")})
+    points.sort(key=lambda p: p["created_ts"], reverse=True)
+    return points
+
+
+def delete_point(point_dir: str) -> bool:
+    """Hand-delete one restore point: unlink its files then rmdir (SPEC §1 — a plain file delete, not a
+    DB txn). Returns False if the dir doesn't exist. Erases the opted-in-recoverable material for real."""
+    if not os.path.isdir(point_dir):
+        return False
+    for name in os.listdir(point_dir):
+        os.unlink(os.path.join(point_dir, name))
+    os.rmdir(point_dir)
+    return True
+
+
+def prune(backups_dir=None, max_age_days: int = 90, now: float | None = None) -> int:
+    """Hygiene bound (SPEC §1): drop any restore point older than max_age_days. Deterministic, evaluated
+    once at app start. `now` is injectable for tests. Returns how many were pruned. A point with an
+    unreadable/incomplete meta is left ALONE (we never silently delete something we can't date)."""
+    import time as _t
+    base = backups_dir or os.path.join(os.path.expanduser("~"), "vokter-backups")
+    now = _t.time() if now is None else now
+    cutoff = now - max_age_days * 86400
+    pruned = 0
+    for p in list_points(base):
+        if p["created_ts"] and p["created_ts"] < cutoff:
+            if delete_point(p["dir"]):
+                pruned += 1
+    return pruned
+
+
+def purge_all(backups_dir=None) -> int:
+    """A full wipe is a full wipe (SPEC §1): "forget everything" ALSO removes every restore point, or the
+    nuke-it-all button would leave encrypted exports of facts it claimed to erase — a backdoor. Returns
+    how many points were removed. Only touches COMPLETE points + their dirs; leaves unrelated files alone."""
+    removed = 0
+    base = backups_dir or os.path.join(os.path.expanduser("~"), "vokter-backups")
+    for p in list_points(base):
+        if delete_point(p["dir"]):
+            removed += 1
+    return removed
+
+
+def restore(point_dir: str, db) -> int:
+    """Re-insert the facts in a restore point back into `memory` (SPEC §1 restore mechanics). Runs in the
+    CALLER's transaction. IDEMPOTENT by exact content — a fact whose identical content is already present
+    is SKIPPED, so a double-restore, or a restore after the forget transaction rolled back (the fact was
+    never actually deleted — the orphaned-point window), never duplicates or errors. Returns how many
+    facts were re-inserted.
+
+    Provenance on restore: if the fact was `origin='conversation'` and at least one of its exported source
+    conversations STILL EXISTS, re-insert its provenance (remapped to the new id, is_origin preserved) and
+    keep origin='conversation'. If no source survives, the fact returns as **'source-deleted'** with zero
+    mention rows (the §1 rendering — the source genuinely is gone). `user`/`unknown` facts re-insert as-is."""
+    path = os.path.join(point_dir, EXPORT_NAME)
+    if not os.path.isfile(path):
+        return 0
+    with closing(_keyed(path)) as ex:
+        facts = ex.execute("SELECT orig_id, content, source, created_at, core, health, pinned, "
+                           "confidence, origin FROM memory").fetchall()
+        prov = ex.execute("SELECT memory_orig_id, src_conv_id, src_seq, is_origin "
+                          "FROM memory_provenance").fetchall()
+    prov_by_fact: dict = {}
+    for mid, sc, ss, io in prov:
+        prov_by_fact.setdefault(mid, []).append((sc, ss, io))
+    restored = 0
+    for orig_id, content, source, created_at, core, health, pinned, confidence, origin in facts:
+        if db.execute("SELECT 1 FROM memory WHERE content=? LIMIT 1", (content,)).fetchone():
+            continue                                   # idempotent: identical fact already present → skip
+        # Surviving sources only, in the SAME deterministic order as the tombstone re-home
+        # (conversations.ts, src_conv_id, src_seq) — one ordering rule for the whole feature.
+        live = []
+        for sc, ss, io in prov_by_fact.get(orig_id, []):
+            tsrow = db.execute("SELECT ts FROM conversations WHERE conv_id=? AND seq=? AND human_owned=1",
+                               (sc, ss)).fetchone()
+            if tsrow:
+                live.append((tsrow[0], sc, ss, io))
+        live.sort(key=lambda r: (r[0], r[1], r[2]))
+        if origin == "conversation" and not live:
+            origin = "source-deleted"                  # the source conversation(s) are gone — honest §1 rendering
+        cur = db.execute(
+            "INSERT INTO memory(content, source, created_at, core, health, pinned, confidence, origin) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (content, source, created_at, core, health, pinned, confidence, origin))
+        new_id = cur.lastrowid
+        if origin == "conversation":
+            # Exactly-one-anchor invariant: if the original anchor's conversation survived, keep it; if it
+            # is gone but a restatement survived, RE-HOME the anchor to the earliest surviving mention.
+            has_anchor = any(io == 1 for (_ts, _sc, _ss, io) in live)
+            db.executemany(
+                "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq, is_origin) "
+                "VALUES(?,?,?,?)",
+                [(new_id, sc, ss, (1 if (not has_anchor and i == 0) else io))
+                 for i, (_ts, sc, ss, io) in enumerate(live)])
+        restored += 1
+    return restored

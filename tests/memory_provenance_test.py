@@ -425,6 +425,58 @@ _assert_invariant("after also-forget")
 print("8. also-forget OK — exclusive delete set is {learned-only-here}; targeted restore point holds "
       "EXACTLY that set (complete-or-absent); facts said elsewhere survive + re-home; invariant holds")
 
+# ============================================================================
+# 9. RESTORE + RETENTION (HALF 2 part 3a) — restore is idempotent & honest; list/delete/prune/purge.
+# ============================================================================
+def _origin_by_content(txt):
+    with closing(db.get_db()) as d:
+        r = d.execute("SELECT origin FROM memory WHERE content=?", (txt,)).fetchone()
+        return r[0] if r else None
+
+# Restore the point written in §8 (holds G, whose only source conv A was deleted by the forget).
+with closing(db.get_db()) as d:
+    n1 = memory_export.restore(point, d)
+    d.commit()
+if n1 != 1 or _origin_by_content("learned only in A") != "source-deleted":
+    _fail(f"restore should re-insert G as 'source-deleted' (source conv A is gone), got n={n1} "
+          f"origin={_origin_by_content('learned only in A')!r}")
+if _mentions([m["id"] for m in memory.list_all() if m["content"] == "learned only in A"][0]) != 0:
+    _fail("restored source-deleted fact must have ZERO provenance rows (§1 table)")
+# Idempotent: restoring again is a no-op (G now present by exact content → skipped).
+with closing(db.get_db()) as d:
+    n2 = memory_export.restore(point, d)
+    d.commit()
+if n2 != 0:
+    _fail(f"restore is not idempotent — a second restore re-inserted {n2} duplicate(s)")
+_assert_invariant("after restore")
+
+# list_points: the complete `point` is listed; the half-written dir from §8 is NOT.
+pts = memory_export.list_points(_backups)
+if len(pts) != 1 or pts[0]["n_facts"] != 1 or pts[0]["label"] != "turn 1":
+    _fail(f"list_points should return exactly the one COMPLETE point, got {pts}")
+
+# prune (90-day hygiene) + purge_all (full-wipe) on a fresh dir with controlled timestamps.
+_b2 = os.path.join(_TMP, "backups2")
+_now = 1_000_000_000.0
+_oldfact = [(1, "old fact", "user", 1.0, 0, 0, 0, 1.0, "user")]
+memory_export.write_restore_point(_oldfact, [], label="old", conv_id="x",
+                                  backups_dir=_b2, ts=_now - 100 * 86400)   # 100 days old → prune
+memory_export.write_restore_point(_oldfact, [], label="recent", conv_id="y",
+                                  backups_dir=_b2, ts=_now - 10 * 86400)    # 10 days old → keep
+if memory_export.prune(backups_dir=_b2, max_age_days=90, now=_now) != 1:
+    _fail("prune should remove exactly the one point older than 90 days")
+left = memory_export.list_points(_b2)
+if len(left) != 1 or left[0]["label"] != "recent":
+    _fail(f"prune removed the wrong point — expected only 'recent' to remain, got {left}")
+# delete one by hand, then purge_all leaves nothing.
+if not memory_export.delete_point(left[0]["dir"]) or memory_export.list_points(_b2) != []:
+    _fail("hand-delete did not remove the restore point")
+memory_export.write_restore_point(_oldfact, [], label="z", conv_id="z", backups_dir=_b2, ts=_now)
+if memory_export.purge_all(_b2) != 1 or memory_export.list_points(_b2) != []:
+    _fail("purge_all (full-wipe) did not remove every restore point")
+print("9. restore + retention OK — restore idempotent & returns source-deleted when the conv is gone, "
+      "list skips half-written points, prune drops >90d, hand-delete + purge_all erase")
+
 print("\nOK — provenance: schema migrates both births (memory + memory_provenance, incl. is_origin) to "
       "one identical shape; origin is a total enum populated at every write; the 1:N dedup mention grows "
       "as a restatement (is_origin=0) over a single is_origin=1 anchor; delete cascades; deleting the "
@@ -432,4 +484,6 @@ print("\nOK — provenance: schema migrates both births (memory + memory_provena
       "reachable) and tombstones a no-mention fact to source-deleted; and the invariant "
       "`origin=conversation ⟺ exactly one is_origin=1 row` holds after add/dedup/delete/tombstone; and "
       "'also forget' deletes EXACTLY the learned-only-here set behind a targeted complete-or-absent "
-      "restore point, keeping facts said elsewhere. (HALF 2 restore + Settings surface still to come.)")
+      "restore point, keeping facts said elsewhere; restore is idempotent and honest (source-deleted "
+      "when the conv is gone), with 90d prune / hand-delete / full-wipe purge. "
+      "(HALF 2 Settings → Memory renderer surface + dialog fact-lines still to come, with part 4 packaged.)")

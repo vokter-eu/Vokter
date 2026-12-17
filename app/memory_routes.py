@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 import entities
 import memory
+import memory_export
 from chat import is_local_human_session
 from db import get_db
 from safety import HUMAN, enforce_http
@@ -167,7 +168,56 @@ def memory_forget_all(confirm: bool = False,
     _require_human(x_vokter_human_session)
     enforce_http("memory.purge", None, context=HUMAN, confirmed=confirm)
     removed = memory.forget_all()
-    return {"ok": True, "forgotten": removed}
+    # A full wipe is a full wipe (SPEC §1): also purge restore points, or "forget everything" would leave
+    # encrypted exports of the facts it claimed to erase — a backdoor defeating the strongest delete.
+    purged = memory_export.purge_all()
+    return {"ok": True, "forgotten": removed, "restore_points_purged": purged}
+
+
+@router.get("/api/memory/restore-points")
+def restore_points_list(x_vokter_human_session: str | None = Header(default=None)):
+    """The Settings → Memory restore-point list (SPEC §1). Human-gated (a peer/agent never lists deleted
+    material about the user — the C2a oracle). D4-fail-closed: a read error RAISES (500), never an empty
+    list, so a failure is never mistaken for 'no restore points'."""
+    _require_human(x_vokter_human_session)
+    try:
+        points = memory_export.list_points()
+    except OSError:
+        raise HTTPException(500, "could not read restore points")
+    return {"restore_points": [
+        {"id": p["dir"], "created_ts": p["created_ts"], "label": p["label"],
+         "n_facts": p["n_facts"]} for p in points]}
+
+
+class RestorePointRef(BaseModel):
+    id: str            # the restore point's directory, as returned by the list
+
+
+@router.post("/api/memory/restore-points/restore")
+async def restore_points_restore(ref: RestorePointRef,
+                                  x_vokter_human_session: str | None = Header(default=None)):
+    """Re-insert a restore point's facts (SPEC §1). Human-gated. Idempotent (memory_export.restore skips
+    facts already present), so a double-restore is a no-op. The point itself is NOT deleted by a restore."""
+    _require_human(x_vokter_human_session)
+    if memory_export.read_meta(ref.id) is None:
+        raise HTTPException(404, "restore point not found")
+    with closing(get_db()) as db:
+        restored = memory_export.restore(ref.id, db)
+        db.commit()
+    with closing(get_db()) as db:          # re-derive entities from the restored facts (deterministic)
+        entities.reindex(db)
+    asyncio.create_task(memory.embed_pending())
+    return {"ok": True, "restored": restored}
+
+
+@router.delete("/api/memory/restore-points")
+def restore_points_delete(ref: RestorePointRef,
+                          x_vokter_human_session: str | None = Header(default=None)):
+    """Hand-delete one restore point (SPEC §1 — the primary retention control). Human-gated."""
+    _require_human(x_vokter_human_session)
+    if not memory_export.delete_point(ref.id):
+        raise HTTPException(404, "restore point not found")
+    return {"ok": True}
 
 
 @router.post("/api/memory/suggest")
