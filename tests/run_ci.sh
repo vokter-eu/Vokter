@@ -77,6 +77,8 @@ run migration_test
 run memory_provenance_test
 # ── dedup key MUST stay exact normalized equality (protects the FORGET guarantee, not just dedup) ──
 run dedup_key_is_rulebased_test
+# ── headless-visual guard for the forget dialog + restore-points surface (SKIPs without a browser) ──
+run memory_forget_render_test
 # ── secret non-leakage probe ──
 run secret_leakage_probe_test
 # ── input-edge credential redaction: unit, door coverage, and the echo-stub 6-channel probe ──

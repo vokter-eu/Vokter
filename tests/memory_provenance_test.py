@@ -377,6 +377,11 @@ with closing(db.get_db()) as d:
 if dset != [G["id"]]:
     _fail(f"exclusive delete set for A should be exactly [G]={[G['id']]}, got {dset} "
           "(delete-by-anchor would wrongly include K; a 1:1 model would include F)")
+# EMPTY-set edge (dialog edge 1): conv B holds only F's anchor, and F is also said in A → F is NOT
+# exclusive to B → forgetting B learns-only-here nothing. The dialog hides the tick on this [] (silence rule).
+with closing(db.get_db()) as d:
+    if memory.exclusive_delete_set(d, "B") != []:
+        _fail("exclusive delete set for B must be EMPTY (F is said in A too) — the 'nothing learned only here' case")
 
 # Targeted restore point: write it, then assert it holds EXACTLY the delete set and nothing else.
 with closing(db.get_db()) as d:

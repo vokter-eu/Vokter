@@ -102,6 +102,26 @@ def _forget_label(db, conv_id: str) -> str:
     return text[:TITLE_MAX]
 
 
+@router.get("/api/conversations/{conv_id}/forget-preview")
+def conversation_forget_preview(conv_id: str, x_vokter_human_session: str | None = Header(default=None)):
+    """The exact fact LINES "also forget" would delete for this conversation — the EXCLUSIVE delete set
+    (anchored here AND said nowhere else, SPEC §1). The delete dialog reads this BEFORE the user acts so
+    it can (a) hide the "also forget" tick when the set is empty and say "Nothing was learned only in this
+    conversation" (the silence rule — never an empty box), and (b) render the actual lines, not a count.
+
+    Human-gated + oracle-safe (a peer never previews the human's facts). D4-fail-closed: a read failure
+    propagates as 500 (the renderer treats non-200 as an error), so an empty `facts` means GENUINELY empty,
+    never a swallowed failure."""
+    _require_human(x_vokter_human_session)
+    with closing(get_db()) as db:
+        ids = memory.exclusive_delete_set(db, conv_id)
+        if not ids:
+            return {"facts": []}
+        marks = ",".join("?" * len(ids))
+        rows = db.execute(f"SELECT content FROM memory WHERE id IN ({marks})", ids).fetchall()
+    return {"facts": [r[0] for r in rows]}
+
+
 @router.delete("/api/conversations/{conv_id}")
 def conversation_delete(conv_id: str, x_vokter_human_session: str | None = Header(default=None),
                         also_forget: bool = False):
