@@ -83,6 +83,9 @@ run memory_forget_render_test
 run composer_render_test
 # ── 1.3.1 day-seven item 2: chat-model role from engine capabilities; embedder unpickable + boot heal ──
 run chat_model_role_test
+# ── 1.4 item B: durable UI prefs in the encrypted DB (store/routes/injection) + the renderer wiring ──
+run ui_prefs_test
+run prefs_render_test
 # ── route-shadow guard: a literal path must never sit behind an earlier parameterized sibling (routing-level) ──
 run route_shadow_test
 # ── secret non-leakage probe ──

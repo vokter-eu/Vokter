@@ -11,7 +11,7 @@ import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from auth import admin_token_ok, host_allowed, requires_admin
@@ -35,6 +35,7 @@ from backup_routes import router as backup_router
 from planner import router as planner_router
 from schedule_routes import router as schedule_router
 from config_routes import router as config_router
+from prefs_routes import router as prefs_router
 from hardware import router as hardware_router
 from safety import router as safety_router
 from memory_routes import router as memory_router
@@ -170,6 +171,7 @@ app.include_router(backup_router)
 app.include_router(planner_router)
 app.include_router(schedule_router)
 app.include_router(config_router)
+app.include_router(prefs_router)
 app.include_router(hardware_router)
 app.include_router(safety_router)
 app.include_router(memory_router)
@@ -188,4 +190,18 @@ app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(_STATIC_DIR, "index.html"))
+    # Inject the durable UI prefs INTO the page so theme + language apply at first paint with no
+    # flash (they used to read synchronously from localStorage, which is now blank every launch —
+    # see app/ui_prefs.py). The renderer reads window.__vokterPrefs synchronously; writes go to
+    # PUT /api/prefs. JSON is </script>-escaped so a pref value can't break out of the inline tag.
+    import json
+    import ui_prefs
+    html = open(os.path.join(_STATIC_DIR, "index.html"), encoding="utf-8").read()
+    try:
+        prefs = ui_prefs.get_prefs()
+    except Exception:
+        prefs = {}                       # a prefs read must never block the app from painting
+    blob = json.dumps(prefs).replace("</", "<\\/")
+    tag = f"<script>window.__vokterPrefs={blob};</script>"
+    html = html.replace("</head>", tag + "</head>", 1) if "</head>" in html else tag + html
+    return HTMLResponse(html)
