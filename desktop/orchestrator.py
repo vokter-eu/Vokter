@@ -115,6 +115,48 @@ OLLAMA_URL  = f"http://{OLLAMA_HOST}"
 
 _procs: list[subprocess.Popen] = []
 
+# ── Resilient supervision (1.4 item A) ────────────────────────────────────────────────────────
+# Each long-lived child (ollama, the backend) is spawned as its OWN process-group leader
+# (start_new_session=True) and registered here with a `spawn` closure so the supervise loop can
+# RESTART a crashed child instead of cascading a shutdown. OLLAMA_URL is a FIXED port, so the
+# surviving backend reconnects to a restarted ollama on its own — chat degrades through a cold
+# model reload and recovers. A crash LOOP is itself a failure: bounded by RESTART_CAP within
+# RESTART_WINDOW_S, after which the orchestrator stops (Electron's post-boot net takes over).
+_children: dict[str, dict] = {}        # role -> {"proc": Popen, "pgid": int, "spawn": callable, "restarts": [monotonic]}
+_shutting_down = False
+RESTART_CAP = 5                        # >5 restarts of one child within the window = crash loop → give up
+RESTART_WINDOW_S = 60.0
+
+
+def _register_child(role: str, proc: "subprocess.Popen", spawn) -> None:
+    """Track a supervised child + how to respawn it. pgid == pid because it leads its own session."""
+    prior = _children.get(role, {})
+    _children[role] = {"proc": proc, "pgid": proc.pid, "spawn": spawn, "restarts": prior.get("restarts", [])}
+    _procs.append(proc)                # keep the flat list for any legacy reference
+
+
+def _reap_group(pgid: int) -> None:
+    """SIGKILL an entire process group. Used (a) when a child DIES — ollama killed by SIGKILL/OOM
+    can't reap its own llama-server children, which then orphan into init but STAY in ollama's
+    original group (a dead leader doesn't change its group's id); sweeping the group kills those
+    orphans before they pile up and exhaust RAM on a 4-core/6-8GB floor machine — and (b) on quit.
+    Group id equals the leader's original pid (start_new_session). Best-effort; already-gone is fine."""
+    if not pgid:
+        return
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _restart_ok(child: dict, now: float) -> bool:
+    """Crash-loop bound: record this restart, drop timestamps older than the window, and allow the
+    restart only while fewer than RESTART_CAP have happened inside it. Pure (now passed in) so the
+    policy is unit-testable without real processes."""
+    child["restarts"] = [t for t in child["restarts"] if now - t < RESTART_WINDOW_S]
+    child["restarts"].append(now)
+    return len(child["restarts"]) <= RESTART_CAP
+
 
 def log(msg: str) -> None:
     print(f"[orchestrator] {msg}", flush=True)
@@ -484,12 +526,16 @@ def _ollama_already_up() -> bool:
         return False
 
 
-def start_ollama() -> None:
+def _spawn_ollama() -> "subprocess.Popen | None":
+    """Spawn `ollama serve` as its own process-group leader (start_new_session) and wait until it
+    answers. Returns the Popen on success, None on failure (no die — the caller decides: fatal on
+    the initial boot, a counted restart afterwards). An already-up ollama → None with a note (the
+    supervise loop won't double-spawn)."""
     OLLAMA_MODELS_DIR.mkdir(parents=True, exist_ok=True)
     if _ollama_already_up():
         log(f"an Ollama is already serving on {OLLAMA_URL} — reusing it, not "
             f"starting a second instance (stop it first if it isn't ours)")
-        return
+        return None
     OLLAMA_HOME.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["OLLAMA_HOST"] = OLLAMA_HOST          # bind + where the CLI looks
@@ -505,10 +551,23 @@ def start_ollama() -> None:
     # a 4B) held for the session — a deliberate usability trade on this hardware.
     env["OLLAMA_KEEP_ALIVE"] = os.environ.get("VOKTER_OLLAMA_KEEP_ALIVE", "-1")
     log(f"starting native Ollama on {OLLAMA_URL} (models → {OLLAMA_MODELS_DIR})")
-    _procs.append(subprocess.Popen([str(OLLAMA_BIN), "serve"], env=env))
+    proc = subprocess.Popen([str(OLLAMA_BIN), "serve"], env=env, start_new_session=True)
     if not wait_http(f"{OLLAMA_URL}/api/version", timeout=30):
-        die("native Ollama did not come up on " + OLLAMA_URL)
+        log("native Ollama did not come up on " + OLLAMA_URL)
+        _reap_group(proc.pid)                 # don't leak a half-started serve + its runners
+        return None
     log("native Ollama is up")
+    return proc
+
+
+def start_ollama() -> None:
+    """Initial-boot ollama: fatal if it can't come up (Electron shows the boot-error screen); on
+    success, register it for restart-on-crash supervision."""
+    proc = _spawn_ollama()
+    if proc is None and not _ollama_already_up():
+        die("native Ollama did not come up on " + OLLAMA_URL)
+    if proc is not None:
+        _register_child("ollama", proc, _spawn_ollama)
 
 
 _boot_chat_model_cache: str | None = None
@@ -948,7 +1007,10 @@ def verify_secret_gate(env: dict, flavour: str) -> None:
             "(login secret path dormant)")
 
 
-def start_backend(db_key: str, flavour: str) -> None:
+def _spawn_backend(db_key: str, flavour: str) -> "subprocess.Popen | None":
+    """Spawn the FastAPI backend as its own process-group leader. Returns the Popen once it answers,
+    or None on failure (caller decides fatal-vs-restart). The backend talks to ollama over the FIXED
+    OLLAMA_URL, so after an ollama restart it reconnects with no change here."""
     env = os.environ.copy()
     env["VOKTER_OLLAMA_URL"] = OLLAMA_URL        # ← native Ollama, not Docker DNS
     env["VOKTER_DB_KEY"]     = db_key            # real encryption
@@ -981,22 +1043,42 @@ def start_backend(db_key: str, flavour: str) -> None:
                "--host", "127.0.0.1", "--port", str(BACKEND_PORT)]
         cwd = str(APP_DIR)
         log(f"starting backend (venv uvicorn) on http://127.0.0.1:{BACKEND_PORT}")
-    _procs.append(subprocess.Popen(cmd, cwd=cwd, env=env))
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True)
     if not wait_http(f"http://127.0.0.1:{BACKEND_PORT}/", timeout=60):
-        die("backend did not come up")
+        log("backend did not come up")
+        _reap_group(proc.pid)
+        return None
     log(f"backend is up — open http://127.0.0.1:{BACKEND_PORT}")
+    return proc
+
+
+def start_backend(db_key: str, flavour: str) -> None:
+    """Initial-boot backend: fatal if it can't come up; on success, register for restart supervision
+    (the spawn closure captures db_key + flavour so a restart rebinds the same way)."""
+    proc = _spawn_backend(db_key, flavour)
+    if proc is None:
+        die("backend did not come up")
+    _register_child("backend", proc, lambda: _spawn_backend(db_key, flavour))
 
 
 def shutdown(signum=None, frame=None, code: int = 0) -> None:
+    global _shutting_down
+    _shutting_down = True
     log("shutting down — stopping child processes")
+    # SIGTERM each child's whole GROUP (ollama then reaps its own llama-server children; a direct
+    # SIGTERM to the leader alone would, on a hard kill, leave those runners orphaned — the leak
+    # this release fixes). reversed() stops the backend before ollama.
     for p in reversed(_procs):
         if p.poll() is None:
-            p.terminate()
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                p.terminate()
     for p in reversed(_procs):
         try:
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            p.kill()
+            _reap_group(p.pid)            # SIGKILL the whole group, not just the leader
     sys.exit(code)
 
 
@@ -1021,12 +1103,46 @@ def main() -> None:
     seed_voice()
     start_backend(db_key, flavour)
     log("all pieces are up. Ctrl-C to stop. Now open the UI and verify a chat.")
-    # Supervise: if either child dies, take the whole thing down.
+    _supervise()
+
+
+def _supervise() -> None:
+    """Keep the children alive. A crashed child is RESTARTED (not cascaded into a shutdown): the
+    group is reaped first — so a SIGKILLed ollama's orphaned llama-server runners don't leak — then
+    the child is respawned. OLLAMA_URL is fixed, so the still-running backend reconnects to a fresh
+    ollama by itself; chat degrades through a cold reload and recovers. A crash LOOP (RESTART_CAP in
+    RESTART_WINDOW_S) is a real failure: stop, so Electron's post-boot net shows the user a real
+    screen rather than a window pointed at a dead port."""
     while True:
-        for p in _procs:
-            if p.poll() is not None:
-                die(f"a child process exited (pid {p.pid}, code {p.returncode})")
+        if _shutting_down or not _supervise_once():
+            return
         time.sleep(1)
+
+
+def _supervise_once() -> bool:
+    """One supervision pass: reap+restart any dead child; return False to STOP (crash loop → give up,
+    so Electron's net takes over). Factored out of the loop so it is unit-testable with fakes."""
+    for role, child in list(_children.items()):
+        proc = child["proc"]
+        if proc.poll() is None:
+            continue
+        code = proc.returncode
+        log(f"child '{role}' exited (code {code}) — reaping its group and restarting")
+        _reap_group(child["pgid"])                     # part 3: sweep orphaned grandchildren FIRST
+        if not _restart_ok(child, time.monotonic()):
+            log(f"FATAL: '{role}' restarted {RESTART_CAP}x within {int(RESTART_WINDOW_S)}s "
+                f"— crash loop, giving up")
+            shutdown(code=1)                           # → Electron post-boot net (part 2)
+            return False
+        new = child["spawn"]()
+        if new is None:
+            log(f"'{role}' did not come back up — will retry on the next tick")
+            continue                                   # proc stays dead → re-counted next tick, caps out
+        child["proc"] = new
+        child["pgid"] = new.pid
+        _procs.append(new)
+        log(f"child '{role}' restarted (pid {new.pid})")
+    return True
 
 
 if __name__ == "__main__":
