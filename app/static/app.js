@@ -294,8 +294,16 @@
     }
   };
   const LANGS=[{code:'en',name:'English'},{code:'es',name:'Español'}];
-  function loadLang(){ try{return localStorage.getItem('vokter_lang');}catch{return null;} }
-  function saveLang(l){ try{localStorage.setItem('vokter_lang',l);}catch{} }
+  // Durable UI prefs live in the encrypted DB (app/ui_prefs.py), injected into the page as
+  // window.__vokterPrefs for a synchronous, flash-free first read (theme/lang apply at first
+  // paint); writes go to PUT /api/prefs through the authed bridge. This replaces per-origin
+  // localStorage, which was blank every launch — the backend binds a fresh port → new origin →
+  // empty localStorage, so language/theme/dismissals reset each time (day-seven audit).
+  const _prefs=(()=>{ try{ return Object.assign({}, window.__vokterPrefs||{}); }catch{ return {}; } })();
+  function prefGet(key){ const v=_prefs[key]; return (v===undefined||v===null)?null:v; }
+  function prefSet(key,value){ _prefs[key]=value; try{ vapi('/api/prefs',{method:'PUT',json:{prefs:{[key]:String(value)}}}); }catch{} }
+  function loadLang(){ return prefGet('lang'); }
+  function saveLang(l){ prefSet('lang',l); }
   let lang=(loadLang()||(navigator.language||'en').slice(0,2)); if(!T[lang]) lang='en';
   // {k} → the value; {k|one|many} → "N one" / "N many" by the value — plural grammar lives in the
   // STRING, picked here, so no call site ever renders "1 facts"/"1 datos" again (audit D8).
@@ -1193,10 +1201,10 @@
       let cfg={}; try{ cfg=await (await fetch('/api/config')).json(); }catch{}
       const lang=(cfg.language||'auto');
       if(lang==='auto') toast(t('vmAutoNudge'));                  // auto can't tell ca/es apart → nudge
-      let acked=false; try{ acked=!!localStorage.getItem('vokter_voice_slow_ack'); }catch{}
+      let acked=!!prefGet('voice_slow_ack');
       if(!acked){ try{ const hw=await (await fetch('/api/hardware')).json(); const h=hw.hardware||{};
         if(!h.gpu && (h.cpu_cores||0)<8) toast(t('vmSlow')); }catch{}      // non-blocking note (a modal gate here stalled entry)
-        try{ localStorage.setItem('vokter_voice_slow_ack','1'); }catch{} }
+        prefSet('voice_slow_ack','1'); }
       if(!active) return;
       try{ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}); }
       catch{ toast(t('micPerm')); stop(); return; }
@@ -2329,7 +2337,7 @@
   // (setLang can't know about them), so it's called from both applyTheme() and setLang().
   const SUN='<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   const MOON='<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
-  function loadTheme(){ try{ return localStorage.getItem('vokter_theme'); }catch{ return null; } }
+  function loadTheme(){ return prefGet('theme'); }
   let theme = loadTheme()==='dark' ? 'dark' : 'light';
   function refreshShell(){
     const ln=$('langName'); if(ln) ln.textContent=(LANGS.find(l=>l.code===lang)||{}).name||lang;
@@ -2337,7 +2345,7 @@
     const tn=$('themeName'); if(tn) tn.textContent = t(theme==='dark'?'themeDark':'themeLight');
   }
   function applyTheme(){ document.documentElement.setAttribute('data-theme', theme); refreshShell(); }
-  $('themeBtn').onclick=()=>{ theme = theme==='dark'?'light':'dark'; try{ localStorage.setItem('vokter_theme',theme); }catch{} applyTheme(); };
+  $('themeBtn').onclick=()=>{ theme = theme==='dark'?'light':'dark'; prefSet('theme',theme); applyTheme(); };
 
   // Show the resolved active chat model unobtrusively in the chat view (like other
   // assistant apps). Reads the SAME value chat.py resolves (GET /api/models .active),
@@ -2354,7 +2362,7 @@
   // Light default, so it simply won't appear. Dismissible (remembered). 100% local, CSP-safe.
   async function maybeShowRecommendation(){
     const host=$('empty'); if(!host) return;
-    try{ if(localStorage.getItem('vokter_rec_dismissed')) return; }catch{}
+    if(prefGet('rec_dismissed')) return;
     let hw, models;
     try{ [hw,models]=await Promise.all([(await fetch('/api/hardware')).json(),(await fetch('/api/models')).json()]); }catch{ return; }
     const rec=hw.recommended||{}, installed=(models.models||[]);
@@ -2365,7 +2373,7 @@
     // box not yet upgraded is told it can run the sharper model; one already on it gets a positive
     // confirmation; a modest box is told replies are basic but private + free. Never locked out.
     const card=document.createElement('div'); card.className='reccard';
-    const dismiss=()=>{ try{ localStorage.setItem('vokter_rec_dismissed','1'); }catch{} card.remove(); };
+    const dismiss=()=>{ prefSet('rec_dismissed','1'); card.remove(); };
     const note=document.createElement('div'); note.className='smeta';
     const upgradable = (tier==='powerful' || tier==='balanced');   // a sharper model fits this box
     note.textContent = t(upgradable ? (haveRec ? 'expRunningBest' : 'expCapable') : 'expBasic');
@@ -2390,7 +2398,7 @@
             onStatus:(s,o)=>{ st.textContent = s==='done'?t('dlDone') : s.includes('verif')?t('dlVerify') : s.includes('manifest')?t('dlManifest')
               : t('dlDownloading')+((o&&o.indeterminate)?'…':' · '+Math.round((o&&o.percent)||0)+'%'); }});
           try{ await vapi('/api/config',{method:'PATCH',json:{chat_model:rec.model}}); }catch{}
-          try{ localStorage.setItem('vokter_rec_dismissed','1'); }catch{}
+          prefSet('rec_dismissed','1');
           st.textContent=t('dlDone'); refreshModelBadge(); setTimeout(()=>card.remove(),1500);
         }catch(e){ st.textContent=t('dlErr'); dl.disabled=false; no.disabled=false; }
       };

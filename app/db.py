@@ -104,6 +104,15 @@ def get_db():
            )"""
     )
     conn.execute(
+        # Durable UI/client preferences (theme, UI language, dismissed cards…). Separate from
+        # agent_config (agent BEHAVIOUR) — this is renderer state that used to live in per-origin
+        # localStorage and reset every launch. Open key→value; see app/ui_prefs.py.
+        """CREATE TABLE IF NOT EXISTS ui_prefs (
+               key   TEXT PRIMARY KEY,
+               value TEXT NOT NULL
+           )"""
+    )
+    conn.execute(
         """CREATE TABLE IF NOT EXISTS conversations (
                seq         INTEGER PRIMARY KEY AUTOINCREMENT,
                conv_id     TEXT NOT NULL,

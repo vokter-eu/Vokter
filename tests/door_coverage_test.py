@@ -65,6 +65,8 @@ CLASSIFY: dict[tuple[str, str], str] = {
     ("EmailTransportRequest", "host"): "server host",
     ("EmailTransportRequest", "username"): "account username",
     ("EmailTransportRequest", "from_domain"): "domain",
+    ("PrefsPatch", "prefs"): "bounded UI prefs (theme/lang/dismissals) — keys ^[a-z0-9_]{1,40}$, "
+                             "values <=2048ch, validated in ui_prefs.set_prefs; not confided prose",
     ("ConfigPatch", "agent_name"): "display-name setting", ("ConfigPatch", "tone"): "enum",
     ("ConfigPatch", "mode"): "enum", ("ConfigPatch", "language"): "enum",
     ("ConfigPatch", "chat_model"): "model id", ("ConfigPatch", "embed_model"): "model id",
