@@ -10,8 +10,9 @@
       emptyTitle:"Hello. I'm yours.", emptyBody:"Only you and your agent are here. Nothing leaves this machine.",
       chipDoc:"Read a document with me", chipWhat:"What can you do?", placeholder:"Message your agent…",
       listening:"Listening…", listeningBody:"Take your time. I'm hearing you on this device only.", readAloud:"Read aloud", stopAloud:"Stop", speaking:"Generating…",
-      reading:"Reading…", readDone:"Read · {n} passages, kept on your disk", readFail:"Couldn't read it",
-      readingImg:"Reading text from image…", readImgDone:"Read text · {n} passages, kept on your disk",
+      copyMsg:"Copy", copied:"Copied",
+      reading:"Reading…", readDone:"Read · {n|passage|passages}, kept on your disk", readFail:"Couldn't read it",
+      readingImg:"Reading text from image…", readImgDone:"Read text · {n|passage|passages}, kept on your disk",
       noReach:"I can't reach your agent. Make sure Vokter is running on this machine, then try again.",
       serverErr:"Something went wrong.", noReachShort:"Couldn't reach your agent",
       replyInterrupted:"Reply interrupted — unfinished",
@@ -73,7 +74,7 @@
       noteVoice:"Speak and listen, fully on-device. Full controls are coming to this screen.",
       noteModel:"Choose how your agent thinks and sounds.",
       docsEmpty:"No documents yet. Attach one from the chat and your agent will read it — all on your disk.",
-      passages:"{n} passages", deleted:"Deleted — document and its memory", loading:"Loading…",
+      passages:"{n|passage|passages}", deleted:"Deleted — document and its memory", loading:"Loading…",
       couldntCatch:"Couldn't catch that", micPerm:"Microphone permission needed", voiceUnavail:"Voice isn't available right now",
       dlVoice:"Getting voice", dlStt:"Getting speech model", voiceNoLang:"No local voice for this language yet", voiceNothing:"Nothing to read aloud",
       voiceConvo:"Voice conversation", vmPrepare:"Getting ready…", vmThink:"Thinking…", vmThinkBody:"Working out a reply.",
@@ -133,12 +134,12 @@
       rpIntro:"Encrypted copies of facts you chose to forget — restore them if Vokter forgot too much. Kept until you delete them (or 90 days pass).",
       rpEmpty:"No restore points.",
       rpError:"Couldn't read restore points.",
-      rpNFacts:"{n} facts",
+      rpNFacts:"{n|fact|facts}",
       rpRestore:"Restore",
       rpRestoreAria:"Restore these facts",
       rpDelete:"Delete",
       rpDeleteAll:"Delete all",
-      rpRestoredToast:"Restored {n} facts.",
+      rpRestoredToast:"Restored {n|fact|facts}.",
       rpDeletedToast:"Restore point deleted.",
       rpDeleteConfirm:"Delete this restore point? The facts in it can no longer be recovered.",
       rpDeleteAllConfirm:"Delete every restore point? The facts in them can no longer be recovered.",
@@ -154,8 +155,9 @@
       emptyTitle:"Hola. Soy tuyo.", emptyBody:"Aquí solo estáis tú y tu agente. Nada sale de esta máquina.",
       chipDoc:"Lee un documento conmigo", chipWhat:"¿Qué puedes hacer?", placeholder:"Escribe a tu agente…",
       listening:"Escuchando…", listeningBody:"Tómate tu tiempo. Te escucho solo en este dispositivo.", readAloud:"Leer en voz alta", stopAloud:"Parar", speaking:"Generando…",
-      reading:"Leyendo…", readDone:"Leído · {n} fragmentos, guardado en tu disco", readFail:"No pude leerlo",
-      readingImg:"Leyendo el texto de la imagen…", readImgDone:"Texto leído · {n} fragmentos, guardado en tu disco",
+      copyMsg:"Copiar", copied:"Copiado",
+      reading:"Leyendo…", readDone:"Leído · {n|fragmento|fragmentos}, guardado en tu disco", readFail:"No pude leerlo",
+      readingImg:"Leyendo el texto de la imagen…", readImgDone:"Texto leído · {n|fragmento|fragmentos}, guardado en tu disco",
       noReach:"No llego a tu agente. Asegúrate de que Vokter está funcionando en esta máquina e inténtalo de nuevo.",
       serverErr:"Algo ha ido mal.", noReachShort:"No llego a tu agente",
       replyInterrupted:"Respuesta interrumpida — incompleta",
@@ -217,7 +219,7 @@
       noteVoice:"Habla y escucha, todo en el dispositivo. Los controles completos llegarán a esta pantalla.",
       noteModel:"Elige cómo piensa y suena tu agente.",
       docsEmpty:"Aún no hay documentos. Adjunta uno desde el chat y tu agente lo leerá — todo en tu disco.",
-      passages:"{n} fragmentos", deleted:"Borrado — el documento y su memoria", loading:"Cargando…",
+      passages:"{n|fragmento|fragmentos}", deleted:"Borrado — el documento y su memoria", loading:"Cargando…",
       couldntCatch:"No te he entendido", micPerm:"Se necesita permiso del micrófono", voiceUnavail:"La voz no está disponible ahora mismo",
       dlVoice:"Obteniendo voz", dlStt:"Obteniendo modelo de voz", voiceNoLang:"Aún no hay voz local para este idioma", voiceNothing:"No hay nada que leer",
       voiceConvo:"Conversación por voz", vmPrepare:"Preparando…", vmThink:"Pensando…", vmThinkBody:"Preparando una respuesta.",
@@ -277,12 +279,12 @@
       rpIntro:"Copias cifradas de los datos que elegiste olvidar — restáuralos si Vokter olvidó de más. Se conservan hasta que los borres (o pasen 90 días).",
       rpEmpty:"No hay puntos de restauración.",
       rpError:"No se pudieron leer los puntos de restauración.",
-      rpNFacts:"{n} datos",
+      rpNFacts:"{n|dato|datos}",
       rpRestore:"Restaurar",
       rpRestoreAria:"Restaurar estos datos",
       rpDelete:"Borrar",
       rpDeleteAll:"Borrar todo",
-      rpRestoredToast:"Se restauraron {n} datos.",
+      rpRestoredToast:"Restaurado: {n|dato|datos}.",
       rpDeletedToast:"Punto de restauración borrado.",
       rpDeleteConfirm:"¿Borrar este punto de restauración? Los datos que contiene ya no se podrán recuperar.",
       rpDeleteAllConfirm:"¿Borrar todos los puntos de restauración? Los datos que contienen ya no se podrán recuperar.",
@@ -295,7 +297,13 @@
   function loadLang(){ try{return localStorage.getItem('vokter_lang');}catch{return null;} }
   function saveLang(l){ try{localStorage.setItem('vokter_lang',l);}catch{} }
   let lang=(loadLang()||(navigator.language||'en').slice(0,2)); if(!T[lang]) lang='en';
-  function t(key,vars){ let s=(T[lang]&&T[lang][key])||T.en[key]||key; if(vars){for(const k in vars)s=s.replace('{'+k+'}',vars[k]);} return s; }
+  // {k} → the value; {k|one|many} → "N one" / "N many" by the value — plural grammar lives in the
+  // STRING, picked here, so no call site ever renders "1 facts"/"1 datos" again (audit D8).
+  function t(key,vars){ let s=(T[lang]&&T[lang][key])||T.en[key]||key;
+    if(vars){ for(const k in vars){
+      s=s.replace(new RegExp('\\{'+k+'\\|([^|}]*)\\|([^}]*)\\}','g'),(m,one,many)=>vars[k]+' '+(Number(vars[k])===1?one:many));
+      s=s.replace('{'+k+'}',vars[k]); } }
+    return s; }
   function applyStatic(){
     document.documentElement.lang=lang;
     document.querySelectorAll('[data-i18n]').forEach(el=>el.textContent=t(el.getAttribute('data-i18n')));
@@ -682,6 +690,17 @@
     say.innerHTML='<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M11 5 6 9H3v6h3l5 4V5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M16 9a3.5 3.5 0 0 1 0 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>'+t('readAloud')+'</span>';
     say.onclick=()=>speak(text,say);
     mc.appendChild(say);
+    // Copy — the audit's missing table stake: the only per-message control was Read aloud.
+    // Copies the reply's plain text; clipboard API with an execCommand fallback (no permission UI).
+    const cp=document.createElement('button');cp.className='say copy';
+    cp.innerHTML='<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 3h9A1.5 1.5 0 0 1 14.5 4.5V5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>'+t('copyMsg')+'</span>';
+    cp.onclick=()=>{
+      const ok=()=>toast(t('copied'));
+      const fb=()=>{ try{ const ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0';
+                     document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); ok(); }catch{} };
+      if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(ok).catch(fb); } else fb();
+    };
+    mc.appendChild(cp);
   }
   // Truncation sentinel (⟦ … ⟧ at the END of an assistant turn) — the backend's mark, added at PERSIST
   // time, for a reply that did not finish (Stop or engine error). The renderer turns it into a styled
@@ -795,7 +814,7 @@
     // /login, /pay — user-initiated Tier-3 actions, handled in the renderer; the agent never sees them.
     if(text && /^\/login\b/i.test(text)){ q.value=''; await handleLoginCommand(text); return; }
     if(text && /^\/pay\b/i.test(text)){ q.value=''; await handlePayCommand(text); return; }
-    addUser(text || ('🖼️ '+t('askImage'))); q.value='';
+    addUser(text || ('🖼️ '+t('askImage'))); q.value=''; autogrowQ();   // collapse the grown box
     if(img) clearVisionStage();                 // consume the staged image for THIS turn only
     // The FIRST generation of this launch pays the one-time cold model load; show context on the
     // thinking bubble instead of bare dots. Flip once, HERE (not after the reply), so a first
@@ -849,7 +868,13 @@
     finally{ _askCtrl=null; setBusy(false); }
   }
   $('sendBtn').onclick=()=>{ if(streaming) stopStream(); else send(); };
-  q.addEventListener('keydown',e=>{ if(e.key==='Enter'){e.preventDefault();send();} });
+  // Multiline composer: Enter sends, Shift+Enter inserts a newline (the day-seven audit's biggest
+  // daily gap — the old input[type=text] collapsed a pasted paragraph to one line and every Enter sent).
+  q.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();} });
+  // Auto-grow with content, cap at ~8 lines (then scroll) so a huge paste never swallows the thread.
+  const _Q_MAX=168;
+  function autogrowQ(){ q.style.height='auto'; q.style.height=Math.min(q.scrollHeight,_Q_MAX)+'px'; }
+  q.addEventListener('input',autogrowQ);
 
   $('attachBtn').onclick=()=>$('fileInput').click();
   $('chipDoc').onclick=()=>$('fileInput').click();
@@ -992,7 +1017,7 @@
             r=await send();
           }
           const j=await r.json();
-          if(r.ok&&j.text){ q.value=j.text; q.focus(); } else toast(t('couldntCatch'));
+          if(r.ok&&j.text){ q.value=j.text; autogrowQ(); q.focus(); } else toast(t('couldntCatch'));
         }catch{ toast(t('noReachShort')); }
       };
       rec.start(); showVoice(true);

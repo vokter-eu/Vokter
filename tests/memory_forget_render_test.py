@@ -61,7 +61,8 @@ __DOM__
     }
     if (path === '/api/memory/restore-points' && method === 'GET') {
       if (mode === 'RPERR') return { status: 500, body: null };
-      return { status: 200, body: { restore_points: [ { id:'/tmp/rp/1', created_ts:1, label: __XSS_LABEL__, n_facts:3 } ] } };
+      return { status: 200, body: { restore_points: [ { id:'/tmp/rp/1', created_ts:1, label: __XSS_LABEL__, n_facts:3 },
+                                                      { id:'/tmp/rp/2', created_ts:2, label:'one lonely fact', n_facts:1 } ] } };
     }
     return { status: 200, body: {} };
   }};
@@ -106,7 +107,7 @@ __DOM__
   window.__vokterRenderRestorePoints(c1, ()=>{}); await sleep(250);
   out.rp_rows = c1.querySelectorAll('.memrow').length;
   out.rp_label = (c1.querySelector('.memrow .memc') || {}).textContent || '';
-  out.rp_nfacts = (c1.querySelector('.memrow .mbadge') || {}).textContent || '';
+  out.rp_nfacts = [...c1.querySelectorAll('.memrow .mbadge')].map(e => e.textContent.trim());
   out.rp_has_restore = !!c1.querySelector('.memrow .membtn');
   out.rp_injected = c1.querySelectorAll('.memrow img, .memrow b, .memrow script').length;
 
@@ -193,10 +194,12 @@ def main():
         # FAIL: fail-closed — no forget offered on a preview read failure
         "fail_no_tick":         r.get("fail_tick") is False,
         "fail_explains":        len(r.get("fail_body") or "") > 0,
-        # restore points: a row with label + "N facts" + Restore; markup inert
-        "rp_one_row":           r.get("rp_rows") == 1,
+        # restore points: rows with label + a GRAMMATICAL count + Restore; markup inert
+        "rp_two_rows":          r.get("rp_rows") == 2,
         "rp_label_is_text":     r.get("rp_injected") == 0 and "France" in (r.get("rp_label") or ""),
-        "rp_shows_n_facts":     "3" in (r.get("rp_nfacts") or ""),
+        # plurals (audit D8): "3 facts" stays plural, ONE fact must NOT read "1 facts"
+        "rp_plural_count":      "3 facts" in (r.get("rp_nfacts") or []),
+        "rp_singular_count":    "1 fact" in (r.get("rp_nfacts") or []),
         "rp_has_restore":       r.get("rp_has_restore") is True,
         # D4: read error → error state, never a misleading empty list
         "rperr_is_error":       "read" in (r.get("rperr_text") or "").lower(),

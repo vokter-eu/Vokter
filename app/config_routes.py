@@ -32,6 +32,62 @@ _VALID_MODE = {"productive", "conversational"}
 _AVATAR_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 
 
+# ── chat-model role (audit item 2, 1.3.1) ─────────────────────────────────────────────────────
+# The role signal comes from the ENGINE, not from a model's name: POST /api/show →
+# "capabilities" (measured on the bundled 0.40.18: ["embedding"] for bge-m3 vs
+# ["completion", …] for chat models). The old filter was a NAME match ("embed" in name)
+# and did not even catch the product's own embedder — bge-m3 sat in the chat picker and
+# one tap broke chat. Name matching stays ONLY as the fallback for engines that predate
+# capabilities (external engine_url overrides), where we deliberately fail OPEN so the
+# picker never goes empty on someone's own engine.
+
+def _caps_verdict(caps) -> bool | None:
+    """capabilities list → True (chat-capable) / False (not) / None (no signal)."""
+    if isinstance(caps, list):
+        return "completion" in caps
+    return None
+
+
+def _name_fallback(name: str) -> bool:
+    """Legacy heuristic, used ONLY when the engine gives no capabilities signal."""
+    return "embed" not in name.lower()
+
+
+async def _chat_capable(client: httpx.AsyncClient, base: str, name: str) -> bool | None:
+    try:
+        r = await client.post(f"{base}/api/show", json={"model": name})
+        r.raise_for_status()
+        return _caps_verdict(r.json().get("capabilities"))
+    except Exception:
+        return None                      # engine flaky/old → no signal, caller falls back
+
+
+def _chat_capable_sync(name: str) -> bool | None:
+    """Sync twin for the PATCH guard and the boot heal (both sync call sites)."""
+    try:
+        with httpx.Client(timeout=5.0) as client:
+            r = client.post(f"{resolve_base_url()}/api/show", json={"model": name})
+            r.raise_for_status()
+            return _caps_verdict(r.json().get("capabilities"))
+    except Exception:
+        return None
+
+
+def heal_chat_model() -> bool:
+    """Boot-time self-heal for an install whose configured chat_model is not chat-capable
+    (the pre-1.3.1 picker allowed selecting the embedder; that config persists and every ask
+    fails until changed). If the engine POSITIVELY says the configured model can't chat,
+    clear it back to the default. No signal / engine down → do nothing (never guess).
+    Returns True when it healed."""
+    current = (get_config().get("chat_model") or "").strip()
+    if not current:
+        return False
+    if _chat_capable_sync(current) is False:
+        set_config({"chat_model": ""})
+        return True
+    return False
+
+
 class ConfigPatch(BaseModel):
     agent_name:  str | None = None
     tone:        str | None = None
@@ -78,7 +134,14 @@ def config_patch(patch: ConfigPatch, x_vokter_human_session: str | None = Header
         updates["language"] = patch.language.strip() or "auto"
 
     if patch.chat_model is not None:
-        updates["chat_model"] = patch.chat_model.strip()
+        wanted = patch.chat_model.strip()
+        # Refuse a model the engine POSITIVELY reports as not chat-capable (e.g. the bundled
+        # embedder) — selecting one broke every ask with a generic error until hand-reverted.
+        # Empty (= back to default) needs no engine round-trip; no signal → fail open (the
+        # user's own/older engine stays usable).
+        if wanted and _chat_capable_sync(wanted) is False:
+            raise HTTPException(400, f"'{wanted}' is an embedding model — it can't chat. Pick a chat model.")
+        updates["chat_model"] = wanted
 
     if patch.embed_model is not None:
         updates["embed_model"] = patch.embed_model.strip()
@@ -130,12 +193,18 @@ async def list_models():
     active = (cfg.get("chat_model") or "").strip() or default
     engine_url = (cfg.get("engine_url") or "").strip()
     try:
+        import asyncio
+        base = resolve_base_url()
         async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"{resolve_base_url()}/api/tags")
+            r = await client.get(f"{base}/api/tags")
             r.raise_for_status()
             data = r.json()
-        names = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
-        models = sorted(n for n in names if "embed" not in n.lower())  # drop embedding models
+            names = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+            # Role-filter by the engine's own capabilities; a model with no signal falls back
+            # to the legacy name heuristic (fail-open for external/older engines).
+            verdicts = await asyncio.gather(*(_chat_capable(client, base, n) for n in names))
+        models = sorted(n for n, v in zip(names, verdicts)
+                        if (v if v is not None else _name_fallback(n)))
     except Exception:
         models = []
     return {"models": models, "active": active, "default": default, "engine_url": engine_url}

@@ -79,6 +79,10 @@ run memory_provenance_test
 run dedup_key_is_rulebased_test
 # ── headless-visual guard for the forget dialog + restore-points surface (SKIPs without a browser) ──
 run memory_forget_render_test
+# ── 1.3.1 day-seven items 1+3: multiline composer (Enter/Shift+Enter, capped auto-grow) + copy-on-reply ──
+run composer_render_test
+# ── 1.3.1 day-seven item 2: chat-model role from engine capabilities; embedder unpickable + boot heal ──
+run chat_model_role_test
 # ── route-shadow guard: a literal path must never sit behind an earlier parameterized sibling (routing-level) ──
 run route_shadow_test
 # ── secret non-leakage probe ──
