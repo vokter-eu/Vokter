@@ -73,6 +73,14 @@ run conversation_list_test
 run memory_budget_test
 # ── DB migration on a keyed SQLCipher fixture (Ollama stubbed) ──
 run migration_test
+# ── fact provenance (origin enum + 1:N mentions) — schema + write-path half (SPEC §4, half 1) ──
+run memory_provenance_test
+# ── dedup key MUST stay exact normalized equality (protects the FORGET guarantee, not just dedup) ──
+run dedup_key_is_rulebased_test
+# ── headless-visual guard for the forget dialog + restore-points surface (SKIPs without a browser) ──
+run memory_forget_render_test
+# ── route-shadow guard: a literal path must never sit behind an earlier parameterized sibling (routing-level) ──
+run route_shadow_test
 # ── secret non-leakage probe ──
 run secret_leakage_probe_test
 # ── input-edge credential redaction: unit, door coverage, and the echo-stub 6-channel probe ──

@@ -12,15 +12,22 @@ is not the human's (no "exists-but-forbidden" oracle). See conversation_gate_tes
 TITLES (D1): the first USER message, truncated — never a model call (no latency/battery per conversation,
 no confabulated title on a conversation the user is trying to find back).
 
-DELETE (D3/D3.1): removes ONLY this conversation's rows. Extracted facts live in the `memory` table,
-which has no `conv_id`, so they are NOT touched and cannot even be targeted per-conversation — the UI
-discloses this at the point of deletion (the conversation goes, the facts stay; manage them in Memory).
+DELETE (D3 / D3.1, extended by memory-provenance HALF 2): removes this conversation's rows and maintains
+fact provenance in the SAME transaction. By default facts STAY (the shipped "conversation goes, facts
+stay" promise) — their provenance is re-homed/tombstoned so "why" and a later forget stay honest. With
+`?also_forget=true`, the facts the user learned ONLY in this conversation (anchored here AND said in no
+other conversation — SPEC_memory_entities_provenance_v1 §1) are ALSO deleted, after a targeted encrypted
+restore point is written; facts also mentioned elsewhere are kept. The UI discloses all of this and shows
+the actual fact lines about to go (manage facts + restore points in Settings → Memory).
 """
 import logging
 from contextlib import closing
 
 from fastapi import APIRouter, Header, HTTPException
 
+import memory
+import memory_export
+import entities
 from chat import is_local_human_session
 from db import get_db
 
@@ -85,13 +92,79 @@ def conversation_get(conv_id: str, x_vokter_human_session: str | None = Header(d
     return {"conversation_id": conv_id, "turns": [{"role": r[0], "content": r[1]} for r in rows]}
 
 
-@router.delete("/api/conversations/{conv_id}")
-def conversation_delete(conv_id: str, x_vokter_human_session: str | None = Header(default=None)):
-    """Delete THIS conversation's rows only (human_owned=1). Facts in `memory` are NOT touched (D3.1) —
-    they have no conv_id, so there is nothing to cascade; the UI says so at the point of deletion."""
+def _forget_label(db, conv_id: str) -> str:
+    """A short human label for the restore point — this conversation's first user message, truncated.
+    Human-gated at the route; never a model call (same rule as the conversation list title, D1)."""
+    row = db.execute(
+        "SELECT content FROM conversations WHERE conv_id=? AND role='user' AND human_owned=1 "
+        "ORDER BY seq ASC LIMIT 1", (conv_id,)).fetchone()
+    text = (row[0] if row else "").strip() or conv_id
+    return text[:TITLE_MAX]
+
+
+@router.get("/api/conversations/{conv_id}/forget-preview")
+def conversation_forget_preview(conv_id: str, x_vokter_human_session: str | None = Header(default=None)):
+    """The exact fact LINES "also forget" would delete for this conversation — the EXCLUSIVE delete set
+    (anchored here AND said nowhere else, SPEC §1). The delete dialog reads this BEFORE the user acts so
+    it can (a) hide the "also forget" tick when the set is empty and say "Nothing was learned only in this
+    conversation" (the silence rule — never an empty box), and (b) render the actual lines, not a count.
+
+    Human-gated + oracle-safe (a peer never previews the human's facts). D4-fail-closed: a read failure
+    propagates as 500 (the renderer treats non-200 as an error), so an empty `facts` means GENUINELY empty,
+    never a swallowed failure."""
     _require_human(x_vokter_human_session)
     with closing(get_db()) as db:
+        ids = memory.exclusive_delete_set(db, conv_id)
+        if not ids:
+            return {"facts": []}
+        marks = ",".join("?" * len(ids))
+        rows = db.execute(f"SELECT content FROM memory WHERE id IN ({marks})", ids).fetchall()
+    return {"facts": [r[0] for r in rows]}
+
+
+@router.delete("/api/conversations/{conv_id}")
+def conversation_delete(conv_id: str, x_vokter_human_session: str | None = Header(default=None),
+                        also_forget: bool = False):
+    """Delete THIS conversation's rows (human_owned=1) and maintain fact PROVENANCE in the SAME
+    transaction (SPEC_memory_entities_provenance_v1 §1, HALF 2).
+
+    Default (also_forget=False) — the KEEP path: facts stay (the shipped D3.1 promise); this
+    conversation's mention rows are dropped, a surviving fact that loses its originating turn here is
+    RE-HOMED to its earliest surviving mention, and a fact with no mention left flips to 'source-deleted'.
+
+    also_forget=True — the opt-in FORGET: additionally delete the facts the user learned ONLY here (the
+    exclusive delete set — anchored here AND said in no other conversation; facts also mentioned elsewhere
+    are kept and re-homed). BEFORE deleting, a TARGETED encrypted restore point of exactly those facts +
+    their provenance is written (memory_export); the DELETE proceeds ONLY if the export wrote
+    (fail-closed). Export failure → 500, nothing deleted.
+
+    One transaction, so a crash can never leave a fact anchored-nowhere-yet-'conversation', nor delete
+    facts without a restore point."""
+    _require_human(x_vokter_human_session)
+    restore_point = None
+    forgotten = 0
+    with closing(get_db()) as db:
+        if also_forget:
+            ids = memory.exclusive_delete_set(db, conv_id)
+            if ids:
+                facts, prov = memory.rows_for_export(db, ids)
+                label = _forget_label(db, conv_id)
+                try:
+                    # Restore point FIRST; proceed to the destructive delete only because this returned.
+                    restore_point = memory_export.write_restore_point(
+                        facts, prov, label=label, conv_id=conv_id)
+                except Exception:
+                    log.exception("forget: restore-point export FAILED — aborting, nothing deleted")
+                    raise HTTPException(500, "could not write the restore point; nothing was deleted")
+                marks = ",".join("?" * len(ids))
+                db.execute(f"DELETE FROM memory WHERE id IN ({marks})", ids)  # CASCADE drops provenance/links
+                forgotten = len(ids)
         cur = db.execute(
             "DELETE FROM conversations WHERE conv_id = ? AND human_owned = 1", (conv_id,))
+        memory.forget_conversation_provenance(db, conv_id)      # re-home / tombstone the kept facts
         db.commit()
-    return {"deleted": cur.rowcount, "conversation_id": conv_id}
+    if forgotten:
+        with closing(get_db()) as db:          # GC entities left with no facts after the forget
+            entities.reindex(db)
+    return {"deleted": cur.rowcount, "conversation_id": conv_id,
+            "forgotten": forgotten, "restore_point": restore_point}

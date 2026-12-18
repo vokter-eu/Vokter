@@ -46,6 +46,7 @@ CLASSIFY: dict[tuple[str, str], str] = {
     ("Question", "conversation_id"): "conversation id",
     ("Question", "image"): "base64 image blob, not prose",
     ("SuggestIn", "conversation_id"): "conversation id",
+    ("RestorePointRef", "id"): "restore-point directory path (identifier from the list), not confided prose",
     ("EnsureRequest", "asset"): "voice asset id",
     ("BrowseRequest", "url"): "URL to fetch",
     ("AllowRequest", "pattern"): "URL permission pattern",

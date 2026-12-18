@@ -118,6 +118,30 @@
       convListError:"Couldn’t load your conversations — nothing has been deleted. Try again.",
       delConv:"Delete conversation",
       delConvConfirm:"Delete this conversation? Its messages are removed. Facts Vokter remembered (names, preferences) stay — manage them in Settings → Memory.",
+      fgTitle:"Delete this conversation?",
+      fgBase:"Its messages are removed. Facts Vokter remembered stay by default.",
+      fgTick:"Also forget what Vokter learned only in this conversation:",
+      fgKept:"Facts you also said in other conversations are kept.",
+      fgNothing:"Nothing was learned only in this conversation — only its messages will be removed.",
+      fgUnknown:"Couldn't check which facts were learned only here, so none will be forgotten — only the messages are removed.",
+      fgMore:"…and {n} more",
+      fgLess:"Show fewer",
+      fgRestoreNote:"Before removing anything, Vokter saves a restore point to ~/vokter-backups/ — a small encrypted copy of just these facts, kept until you delete it (or 90 days). Manage it in Settings → Memory.",
+      fgConfirm:"Delete",
+      fgCancel:"Cancel",
+      rpTitle:"Restore points",
+      rpIntro:"Encrypted copies of facts you chose to forget — restore them if Vokter forgot too much. Kept until you delete them (or 90 days pass).",
+      rpEmpty:"No restore points.",
+      rpError:"Couldn't read restore points.",
+      rpNFacts:"{n} facts",
+      rpRestore:"Restore",
+      rpRestoreAria:"Restore these facts",
+      rpDelete:"Delete",
+      rpDeleteAll:"Delete all",
+      rpRestoredToast:"Restored {n} facts.",
+      rpDeletedToast:"Restore point deleted.",
+      rpDeleteConfirm:"Delete this restore point? The facts in it can no longer be recovered.",
+      rpDeleteAllConfirm:"Delete every restore point? The facts in them can no longer be recovered.",
       tNow:"just now", tMin:"{n}m ago", tHour:"{n}h ago", tDay:"{n}d ago",
       lgnTitle:"Confirm sign-in", lgnVerifiedSite:"Verified site", lgnVerifiedNote:"Read from the browser after the page loaded — not what was typed or claimed.", lgnVerifiedNoteOauth:"You'll sign in on the provider's own page, in your browser — check the address bar there.", lgnSignInAs:"Sign in as", lgnProvider:"Sign-in provider", lgnScopes:"Access requested", lgnOauthReassure:"Revocable access — Vokter stores a token you can revoke anytime, never a password.", lgnPasswordNote:"Your saved password is typed directly into this site. Vokter never sees it, stores it, or sends it to the model.", lgnWrongSite:"Not the site you meant? Cancel — nothing is sent.", lgnConfirm:"Sign in", lgnCancel:"Cancel", lgnDone:"Signed in.", lgnFailed:"Sign-in didn't complete.", lgnUnavailable:"Sign-in is only available in the Vokter desktop app.", lgnModeOauth:"secure sign-in, no password stored", lgnModePassword:"password sign-in", lgnCmdHelp:"To sign in to a site, type `/login <site>` — e.g. `/login github`. You'll see exactly what you're authorizing before anything happens. Sites set up for sign-in:", lgnNoSites:"No sites are set up for sign-in yet.", lgnCmdDone:"Signed in to {site}.", lgnCmdCancelled:"Sign-in cancelled — nothing was sent.", lgnCmdUnknown:"No sign-in is set up for \"{site}\". Type `/login` to see available sites.", lgnCmdNotReady:"Sign-in isn't available on this install yet.", lgnCmdFailed:"Couldn't sign in to {site}.",
       payTitle:"Confirm payment", payVerifiedPayee:"Paying", payVerifiedNote:"You typed this address — check the domain is who you mean to pay.", payUnverifiableNote:"Destination not verifiable — you're trusting the agent's claim of who you're paying.", payAmount:"Amount", paySats:"{n} sats", payWalletNote:"Your own wallet opens to confirm and sign — Vokter never holds your funds or keys. Lightning payments are irreversible.", payWalletNoteCrypto:"Your own wallet opens to confirm and sign — Vokter never holds your funds or keys. Crypto payments are irreversible.", payConfirmBtn:"Open wallet to pay", payScanNote:"You'll scan this with your own wallet and confirm the destination there, on your device.", payHandoffTitle:"Scan to pay", payHandoffScan:"Scan this QR with your wallet, or", payOpenWallet:"Open in wallet", payHandoffDoneBtn:"Done", payHandoffNote:"Your wallet shows the real destination — confirm it there. Vokter never holds your funds or keys.", payCmdUsage:"To pay, type `/pay <lightning-address> <amount>` — e.g. `/pay alice@getalby.com 1000`.", payDone:"Opened your wallet to pay {domain}.", payCancelled:"Payment cancelled — nothing was sent.", payRejected:"Refused: the invoice didn't match the amount and payee you confirmed — nothing was sent.", payCeiling:"Refused: that would exceed a spending limit.", payNotReady:"Payment isn't available on this install yet.", payFailed:"Couldn't prepare the payment.", payUnavailable:"Payment is only available in the Vokter desktop app."
@@ -238,6 +262,30 @@
       convListError:"No pude cargar tus conversaciones — no se ha borrado nada. Reinténtalo.",
       delConv:"Borrar conversación",
       delConvConfirm:"¿Borrar esta conversación? Se eliminan sus mensajes. Los datos que Vokter recordó (nombres, preferencias) se quedan — gestiónalos en Ajustes → Memoria.",
+      fgTitle:"¿Borrar esta conversación?",
+      fgBase:"Se eliminan sus mensajes. Los datos que Vokter recordó se quedan por defecto.",
+      fgTick:"Olvidar también lo que Vokter aprendió solo en esta conversación:",
+      fgKept:"Los datos que también dijiste en otras conversaciones se conservan.",
+      fgNothing:"No se aprendió nada solo en esta conversación — solo se eliminarán sus mensajes.",
+      fgUnknown:"No se pudo comprobar qué datos se aprendieron solo aquí, así que no se olvidará ninguno — solo se eliminan los mensajes.",
+      fgMore:"…y {n} más",
+      fgLess:"Mostrar menos",
+      fgRestoreNote:"Antes de borrar nada, Vokter guarda un punto de restauración en ~/vokter-backups/ — una pequeña copia cifrada de solo estos datos, conservada hasta que la borres (o pasen 90 días). Gestiónalo en Ajustes → Memoria.",
+      fgConfirm:"Borrar",
+      fgCancel:"Cancelar",
+      rpTitle:"Puntos de restauración",
+      rpIntro:"Copias cifradas de los datos que elegiste olvidar — restáuralos si Vokter olvidó de más. Se conservan hasta que los borres (o pasen 90 días).",
+      rpEmpty:"No hay puntos de restauración.",
+      rpError:"No se pudieron leer los puntos de restauración.",
+      rpNFacts:"{n} datos",
+      rpRestore:"Restaurar",
+      rpRestoreAria:"Restaurar estos datos",
+      rpDelete:"Borrar",
+      rpDeleteAll:"Borrar todo",
+      rpRestoredToast:"Se restauraron {n} datos.",
+      rpDeletedToast:"Punto de restauración borrado.",
+      rpDeleteConfirm:"¿Borrar este punto de restauración? Los datos que contiene ya no se podrán recuperar.",
+      rpDeleteAllConfirm:"¿Borrar todos los puntos de restauración? Los datos que contienen ya no se podrán recuperar.",
       tNow:"ahora", tMin:"hace {n}m", tHour:"hace {n}h", tDay:"hace {n}d",
       lgnTitle:"Confirmar inicio de sesión", lgnVerifiedSite:"Sitio verificado", lgnVerifiedNote:"Leído del navegador tras cargar la página — no lo que se escribió o se afirmó.", lgnVerifiedNoteOauth:"Iniciarás sesión en la página del proveedor, en tu navegador — comprueba la barra de direcciones allí.", lgnSignInAs:"Iniciar sesión como", lgnProvider:"Proveedor de acceso", lgnScopes:"Acceso solicitado", lgnOauthReassure:"Acceso revocable — Vokter guarda un token que puedes revocar cuando quieras, nunca una contraseña.", lgnPasswordNote:"Tu contraseña guardada se escribe directamente en este sitio. Vokter nunca la ve, ni la guarda, ni la envía al modelo.", lgnWrongSite:"¿No es el sitio que querías? Cancela — no se envía nada.", lgnConfirm:"Iniciar sesión", lgnCancel:"Cancelar", lgnDone:"Sesión iniciada.", lgnFailed:"No se pudo iniciar sesión.", lgnUnavailable:"El inicio de sesión solo está disponible en la app de escritorio de Vokter.", lgnModeOauth:"inicio seguro, sin guardar contraseña", lgnModePassword:"inicio con contraseña", lgnCmdHelp:"Para iniciar sesión en un sitio, escribe `/login <sitio>` — p. ej. `/login github`. Verás exactamente qué autorizas antes de que ocurra nada. Sitios configurados para iniciar sesión:", lgnNoSites:"Aún no hay sitios configurados para iniciar sesión.", lgnCmdDone:"Sesión iniciada en {site}.", lgnCmdCancelled:"Inicio de sesión cancelado — no se envió nada.", lgnCmdUnknown:"No hay inicio de sesión configurado para «{site}». Escribe `/login` para ver los sitios disponibles.", lgnCmdNotReady:"El inicio de sesión aún no está disponible en esta instalación.", lgnCmdFailed:"No se pudo iniciar sesión en {site}.",
       payTitle:"Confirmar pago", payVerifiedPayee:"Pagando a", payVerifiedNote:"Tú escribiste esta dirección — comprueba que el dominio es a quien quieres pagar.", payUnverifiableNote:"Destino no verificable — estás confiando en quién dice el agente que pagas.", payAmount:"Importe", paySats:"{n} sats", payWalletNote:"Se abre tu propia cartera para confirmar y firmar — Vokter nunca guarda tus fondos ni claves. Los pagos Lightning son irreversibles.", payConfirmBtn:"Abrir cartera para pagar", payScanNote:"Lo escanearás con tu propia cartera y confirmarás el destino allí, en tu dispositivo.", payHandoffTitle:"Escanea para pagar", payHandoffScan:"Escanea este QR con tu cartera, o", payOpenWallet:"Abrir en la cartera", payHandoffDoneBtn:"Hecho", payHandoffNote:"Tu cartera muestra el destino real — confírmalo allí. Vokter nunca guarda tus fondos ni claves.", payCmdUsage:"Para pagar, escribe `/pay <dirección-lightning> <importe>` — p. ej. `/pay alice@getalby.com 1000`.", payDone:"Abrí tu cartera para pagar a {domain}.", payCancelled:"Pago cancelado — no se envió nada.", payRejected:"Rechazado: la factura no coincidía con el importe y el destinatario que confirmaste — no se envió nada.", payCeiling:"Rechazado: superaría un límite de gasto.", payNotReady:"El pago aún no está disponible en esta instalación.", payFailed:"No se pudo preparar el pago.", payUnavailable:"El pago solo está disponible en la app de escritorio de Vokter.", payWalletNoteCrypto:"Se abre tu propia cartera para confirmar y firmar — Vokter nunca guarda tus fondos ni claves. Los pagos cripto son irreversibles."
@@ -1720,6 +1768,50 @@
     return {status:0,body:null};
   }
 
+  // Restore-points surface (SPEC §1 retention) — encrypted copies of facts the user chose to forget, with
+  // Restore / Delete / Delete-all. Rendered INTO a container so it is independently testable (headless seam).
+  // Human-gated + oracle-safe at the route; D4-fail-closed HERE: a non-200 read shows an ERROR placeholder,
+  // never an empty "no restore points" (a failure must not look like genuine emptiness). CSP-safe throughout.
+  function renderRestorePointsInto(container, onChange){
+    container.textContent='';
+    const h=document.createElement('div'); h.className='memgrp'; h.textContent=t('rpTitle'); container.appendChild(h);
+    const note=document.createElement('div'); note.className='memgrpnote'; note.textContent=t('rpIntro'); container.appendChild(note);
+    const listEl=document.createElement('div'); container.appendChild(listEl);
+    const allBtn=document.createElement('button'); allBtn.className='membtn'; allBtn.textContent=t('rpDeleteAll');
+    allBtn.style.marginTop='8px'; allBtn.style.display='none'; container.appendChild(allBtn);
+    async function load(){
+      listEl.textContent=''; allBtn.style.display='none';
+      const r=await vapi('/api/memory/restore-points');
+      if(!r || !r.ok){ listEl.appendChild(_placeholder(t('rpError'))); return; }   // D4: error ≠ empty
+      let body; try{ body=await r.json(); }catch{ listEl.appendChild(_placeholder(t('rpError'))); return; }
+      const pts=(body&&body.restore_points)||[];
+      if(!pts.length){ listEl.appendChild(_placeholder(t('rpEmpty'))); return; }
+      allBtn.style.display='';
+      pts.forEach(p=>{
+        const row=document.createElement('div'); row.className='memrow';
+        const main=document.createElement('div'); main.className='memmain';
+        const c=document.createElement('div'); c.className='memc'; c.textContent=p.label||'—'; main.appendChild(c);  // CSP
+        const bs=document.createElement('div'); bs.className='mbadges';
+        const nf=document.createElement('span'); nf.className='mbadge'; nf.textContent=t('rpNFacts',{n:p.n_facts}); bs.appendChild(nf);
+        main.appendChild(bs); row.appendChild(main);
+        const act=document.createElement('div'); act.className='memact';
+        const rb=document.createElement('button'); rb.className='membtn'; rb.textContent=t('rpRestore'); rb.setAttribute('aria-label',t('rpRestoreAria'));
+        rb.onclick=async()=>{ const res=await vapi('/api/memory/restore-points/restore',{method:'POST',json:{id:p.id}});
+          if(res&&res.ok){ let b; try{b=await res.json();}catch{b={};} toast(t('rpRestoredToast',{n:(b&&b.restored)||0})); if(onChange) onChange(); } };
+        const db=document.createElement('button'); db.className='del'; db.textContent='×'; db.setAttribute('aria-label',t('rpDelete'));
+        db.onclick=async()=>{ if(!confirm(t('rpDeleteConfirm'))) return; const res=await vapi('/api/memory/restore-points',{method:'DELETE',json:{id:p.id}});
+          if(res&&res.ok){ toast(t('rpDeletedToast')); load(); } };
+        act.appendChild(rb); act.appendChild(db); row.appendChild(act); listEl.appendChild(row);
+      });
+    }
+    allBtn.onclick=async()=>{ if(!confirm(t('rpDeleteAllConfirm'))) return;
+      const r=await vapi('/api/memory/restore-points'); if(r&&r.ok){ let b; try{b=await r.json();}catch{b={};}
+        for(const p of ((b&&b.restore_points)||[])) await vapi('/api/memory/restore-points',{method:'DELETE',json:{id:p.id}}); }
+      load(); };
+    load();
+  }
+  try{ window.__vokterRenderRestorePoints=renderRestorePointsInto; }catch{}   // headless-visual seam
+
   function renderMemory(){
     sTitle.textContent=t('rowMemory');
     const wrap=_sub();
@@ -1732,6 +1824,7 @@
     const addbtn=document.createElement('button'); addbtn.className='sbtn'; addbtn.textContent=t('memAdd');
     addrow.appendChild(addin); addrow.appendChild(addbtn); wrap.appendChild(addrow);
     const forget=document.createElement('button'); forget.className='memforget'; forget.textContent=t('memForgetAll'); wrap.appendChild(forget);
+    const rpWrap=document.createElement('div'); rpWrap.className='memrp'; wrap.appendChild(rpWrap);   // restore points (SPEC §1)
 
     let all=[];
     const norm=s=>(s||'').toLowerCase();
@@ -1809,11 +1902,14 @@
       renderList();
     }
 
+    const refreshRP=()=>renderRestorePointsInto(rpWrap, load);   // restore points share this panel's facts loader
     search.oninput=renderList;
     async function doAdd(){ const v=addin.value.trim(); if(!v) return; addin.value=''; const r=await memCall({op:'add',content:v}); const dem=(r&&r.body&&r.body.demoted)||[]; if(dem.length) toast(t('memMoved',{n:dem.length})); load(); }
     addbtn.onclick=doAdd; addin.onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
-    forget.onclick=async()=>{ if(!all.length) return; if(!confirm(t('memForgetAllConfirm'))) return; if(!confirm(t('memForgetAllConfirm2',{n:all.length}))) return; const r=await memCall({op:'forgetAll',confirm:true}); if(r.status===200){ toast(t('memForgotAll',{n:(r.body&&r.body.forgotten)||0})); load(); } };
+    // A full wipe is a full wipe: forget-all purges restore points too (backend), so re-render them.
+    forget.onclick=async()=>{ if(!all.length) return; if(!confirm(t('memForgetAllConfirm'))) return; if(!confirm(t('memForgetAllConfirm2',{n:all.length}))) return; const r=await memCall({op:'forgetAll',confirm:true}); if(r.status===200){ toast(t('memForgotAll',{n:(r.body&&r.body.forgotten)||0})); load(); refreshRP(); } };
     load();
+    refreshRP();
   }
 
   // ── People view — the entity layer (Phase A links + Phase B typed relations) made visible ──
@@ -2128,9 +2224,74 @@
     _renderChats.lastActive=id; closeSidebar(); scroll();
     refreshChats();                                         // re-render list so the open row shows selected
   }
+  // Delete-conversation confirm (SPEC_memory_entities_provenance_v1 §1 D3.1, HALF 2). Replaces the plain
+  // window.confirm: it shows the ACTUAL fact lines "also forget" would delete (a self-verifying list beats a
+  // count), with the two pinned edges — EMPTY set → no tick, say "nothing learned only here" (the silence
+  // rule, never an empty box); TRUNCATION → "…and N more" expands IN-DIALOG so the user never approves an
+  // unseen list. Preview failure is fail-closed: no tick offered, only the messages are removed. Resolves
+  // {alsoForget:bool} on confirm, null on cancel. CSP-safe: every fact line via textContent.
+  function forgetConfirm(convId){
+    return new Promise(resolve=>{
+      const ov=document.createElement('div'); ov.className='lgn-ov'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');
+      const card=document.createElement('div'); card.className='lgn-card'; ov.appendChild(card);
+      const h3=document.createElement('h3'); h3.textContent=t('fgTitle'); card.appendChild(h3);
+      const base=document.createElement('div'); base.className='lgn-note'; base.textContent=t('fgBase'); card.appendChild(base);
+      const body=document.createElement('div'); body.className='fg-body'; card.appendChild(body);   // filled after preview
+      let tick=null;
+      const acts=document.createElement('div'); acts.className='lgn-acts';
+      const cancel=document.createElement('button'); cancel.className='lgn-cancel'; cancel.textContent=t('fgCancel');
+      const ok=document.createElement('button'); ok.className='lgn-confirm'; ok.textContent=t('fgConfirm'); ok.disabled=true;  // until the set is shown
+      acts.appendChild(cancel); acts.appendChild(ok); card.appendChild(acts);
+      let done=false;
+      function close(val){ if(done) return; done=true; document.removeEventListener('keydown',onKey); ov.remove(); resolve(val); }
+      function onKey(e){ if(e.key==='Escape') close(null); }
+      cancel.addEventListener('click',()=>close(null));
+      ok.addEventListener('click',()=>close({alsoForget: !!(tick && tick.checked)}));
+      ov.addEventListener('click',e=>{ if(e.target===ov) close(null); });
+      document.addEventListener('keydown',onKey);
+      document.body.appendChild(ov); cancel.focus();
+      (async()=>{
+        let facts=null, failed=false;
+        try{ const r=await vapi('/api/conversations/'+encodeURIComponent(convId)+'/forget-preview');
+             if(r && r.ok){ const b=await r.json(); facts=(b&&b.facts)||[]; } else { failed=true; } }
+        catch{ failed=true; }
+        body.textContent='';
+        if(failed){                                     // D4 fail-closed: never show "nothing" on a read failure
+          const n=document.createElement('div'); n.className='lgn-note'; n.textContent=t('fgUnknown'); body.appendChild(n);
+        } else if(!facts.length){                       // EMPTY edge — no tick, say why (silence rule)
+          const n=document.createElement('div'); n.className='lgn-note'; n.textContent=t('fgNothing'); body.appendChild(n);
+        } else {                                        // the facts, a tick, and a visible/expandable truncation
+          const lbl=document.createElement('label'); lbl.className='fg-tick';
+          tick=document.createElement('input'); tick.type='checkbox';
+          const sp=document.createElement('span'); sp.textContent=' '+t('fgTick'); lbl.appendChild(tick); lbl.appendChild(sp); body.appendChild(lbl);
+          const kept=document.createElement('div'); kept.className='lgn-note'; kept.textContent=t('fgKept'); body.appendChild(kept);
+          const list=document.createElement('ul'); list.className='fg-list'; list.style.maxHeight='40vh'; list.style.overflowY='auto'; body.appendChild(list);
+          const K=5;
+          function renderLines(expanded){
+            list.textContent='';
+            (expanded?facts:facts.slice(0,K)).forEach(f=>{ const li=document.createElement('li'); li.textContent=f; list.appendChild(li); });  // CSP: fact text
+            if(facts.length>K){
+              const li=document.createElement('li'); li.className='fg-moreli';
+              const more=document.createElement('button'); more.className='fg-more'; more.type='button';
+              more.textContent=expanded?t('fgLess'):t('fgMore',{n:facts.length-K});
+              more.onclick=e=>{ e.preventDefault(); renderLines(!expanded); };
+              li.appendChild(more); list.appendChild(li);
+            }
+          }
+          renderLines(false);
+          const rn=document.createElement('div'); rn.className='lgn-note'; rn.textContent=t('fgRestoreNote'); body.appendChild(rn);
+        }
+        ok.disabled=false;
+      })();
+    });
+  }
+  try{ window.__vokterForgetConfirm=forgetConfirm; }catch{}   // headless-visual seam (bridge-gated like the others)
+
   async function deleteConversation(id){
-    if(!window.confirm(t('delConvConfirm'))) return;        // D3.1 disclosure at the point of deletion
-    try{ await vapi('/api/conversations/'+encodeURIComponent(id),{method:'DELETE'}); }catch{}
+    const res=await forgetConfirm(id);                        // D3.1 disclosure + opt-in "also forget" at the point of deletion
+    if(!res) return;                                          // cancelled
+    const path='/api/conversations/'+encodeURIComponent(id)+(res.alsoForget?'?also_forget=true':'');
+    try{ await vapi(path,{method:'DELETE'}); }catch{}
     if(id===conversationId){ conversationId=null; msgs.innerHTML=''; msgs.style.display='none'; empty.style.display=''; }
     refreshChats();
   }

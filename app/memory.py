@@ -267,23 +267,47 @@ def _render_entity_block(name: str, lines: str, connections: list[str] | None = 
     )
 
 
-def add(content: str, source: str = "told", confidence: float = 1.0) -> dict:
+def add(content: str, source: str = "told", confidence: float = 1.0, *,
+        origin: str = "unknown", src_conv_id: str | None = None,
+        src_seq: int | None = None) -> dict:
     """Store a fact. Returns the created row. `content` is stored VERBATIM so the
     user sees exactly what was saved. `confidence` < 1 marks a Phase-2 'learned'
     fact for scrutiny in the review window — it is a display marker, NEVER a gate
-    on injection (a stored fact was confirmed by the user, so it counts fully)."""
+    on injection (a stored fact was confirmed by the user, so it counts fully).
+
+    Provenance (SPEC §1): `origin` is a total enum — conversation | user | unknown |
+    source-deleted. The INVARIANT `origin='conversation' ⟺ ≥1 memory_provenance row`
+    is held here: an `origin='conversation'` add MUST carry a real (src_conv_id, src_seq)
+    — the seq of the originating USER turn — and writes the fact + its first mention in
+    ONE transaction. There is no placeholder seq: a path that can't name a real turn is
+    not a 'conversation' fact (it stays 'unknown'), rather than a 'conversation' fact with
+    a fabricated source. `user` (UI add) and `unknown` carry zero mention rows."""
     content = content.strip()
     now = time.time()
     health = 1 if _is_health(content) else 0
     core = 1 if (_is_core(content) or health) else 0   # health is always core (always-on)
+    if origin == "conversation" and (src_conv_id is None or src_seq is None):
+        # Guard the biconditional at the source: never label a fact 'conversation' without a real
+        # mention to back it. A caller that lacks the turn should pass origin='unknown'.
+        raise ValueError("origin='conversation' requires src_conv_id and src_seq (SPEC §1 invariant)")
     with closing(get_db()) as db:
         cur = db.execute(
-            "INSERT INTO memory(content, source, created_at, core, health, confidence) "
-            "VALUES(?,?,?,?,?,?)",
-            (content, source, now, core, health, confidence),
+            "INSERT INTO memory(content, source, created_at, core, health, confidence, origin) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (content, source, now, core, health, confidence, origin),
         )
-        db.commit()
         new_id = cur.lastrowid
+        if origin == "conversation":
+            # Same transaction as the fact — the invariant can never be observed broken. This is the
+            # ORIGINATING mention (is_origin=1): the turn that created the fact, written by this rule at
+            # creation, never by the model-fed dedup. The forget path keys "learned only here" off this
+            # row alone (SPEC §1), so a noisy dedup key can never make forget under-delete.
+            db.execute(
+                "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq, is_origin) "
+                "VALUES(?,?,?,1)",
+                (new_id, src_conv_id, src_seq),
+            )
+        db.commit()
     # A new core fact may push the always-on pool over budget → demote the oldest (never this
     # newest one, never health/pinned). Cheap + idempotent.
     demoted = enforce_core_budget()
@@ -296,18 +320,133 @@ def add(content: str, source: str = "told", confidence: float = 1.0) -> dict:
     # in the background — scheduled fire-and-forget by the async caller (memory_add / ask).
     return {"id": new_id, "content": content, "source": source, "created_at": now,
             "core": core, "health": health, "pinned": 0, "confidence": confidence,
-            "demoted": demoted}
+            "origin": origin, "demoted": demoted}
+
+
+def originating_user_seq(conv_id: str, content: str) -> int | None:
+    """The `seq` of the HUMAN user turn whose content is `content` in `conv_id` — the turn that
+    stated a fact, used as provenance for a restatement (SPEC §1). Latest match wins; None if not
+    found. `human_owned=1` scoped so a peer turn can never be cited (oracle-safe)."""
+    with closing(get_db()) as db:
+        row = db.execute(
+            "SELECT seq FROM conversations WHERE conv_id=? AND role='user' AND content=? "
+            "AND human_owned=1 ORDER BY seq DESC LIMIT 1",
+            (conv_id, content),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def record_mention(mem_id: int, src_conv_id: str, src_seq: int) -> bool:
+    """Record that an EXISTING fact was restated in another conversation turn — the 1:N
+    mention the dedup used to drop silently (SPEC §1). Invisible metadata: no new fact, no
+    new confirmation, the user-facing proposal behaviour is unchanged. Returns True if a
+    mention row was written.
+
+    DECISION (a) — attach ONLY to a fact already `origin='conversation'`. A `user`/`unknown`
+    fact keeps its origin and its zero mention rows, so (i) the biconditional holds without
+    silently flipping `user → conversation`, and (ii) "you added this directly" stays true.
+    The only thing dropped is the signal that a user-added fact was ALSO said in chat, which
+    does not affect deletion honesty. (Promoting user→conversation is the alternative; this is
+    a product call — see the spec note.) CALLER MUST be human-gated: a peer restating a fact
+    must neither read memory nor write a mention."""
+    with closing(get_db()) as db:
+        row = db.execute("SELECT origin FROM memory WHERE id=?", (mem_id,)).fetchone()
+        if row is None or row[0] != "conversation":
+            return False
+        # A RESTATEMENT (is_origin=0): this fact was said again, matched to an existing row by the
+        # `_norm` dedup key (memory_suggest). Restatements are NOT consulted by the forget "learned
+        # only here" decision — only the is_origin=1 originating row is — so a false `_norm` collision
+        # that writes a spurious restatement here can never cause a Y-only fact to survive a forget-Y
+        # (SPEC §1, over-merge → under-forget is structurally excluded). It stays honest metadata.
+        cur = db.execute(
+            "INSERT OR IGNORE INTO memory_provenance(memory_id, src_conv_id, src_seq, is_origin) "
+            "VALUES(?,?,?,0)",
+            (mem_id, src_conv_id, src_seq),
+        )
+        db.commit()
+        return cur.rowcount > 0
+
+
+def exclusive_delete_set(db, conv_id: str) -> list[int]:
+    """The "also forget" delete set (SPEC §1, pinned 2026-12-17): facts with an is_origin=1 row in
+    `conv_id` AND NO memory_provenance row in any OTHER conversation. A fact anchored here but restated
+    in a conversation the user is KEEPING is excluded — it stays alive (and re-homes), honouring
+    decision 1 and the dialog's "facts you also mentioned elsewhere are kept". EXCLUSIVE means exclusive,
+    not anchored: delete-by-anchor alone would kill a fact live elsewhere."""
+    return [r[0] for r in db.execute(
+        "SELECT p.memory_id FROM memory_provenance p "
+        "WHERE p.src_conv_id=? AND p.is_origin=1 "
+        "  AND NOT EXISTS (SELECT 1 FROM memory_provenance q "
+        "                   WHERE q.memory_id=p.memory_id AND q.src_conv_id<>?)",
+        (conv_id, conv_id)).fetchall()]
+
+
+def rows_for_export(db, mem_ids: list[int]) -> tuple[list, list]:
+    """Full `memory` rows + their `memory_provenance` rows for the restore point (SPEC §1) — read BEFORE
+    the delete so the targeted export holds exactly what is about to be removed. Returns (facts, prov)."""
+    if not mem_ids:
+        return [], []
+    marks = ",".join("?" * len(mem_ids))
+    facts = db.execute(
+        f"SELECT id, content, source, created_at, core, health, pinned, confidence, origin "
+        f"FROM memory WHERE id IN ({marks})", mem_ids).fetchall()
+    prov = db.execute(
+        f"SELECT memory_id, src_conv_id, src_seq, is_origin FROM memory_provenance "
+        f"WHERE memory_id IN ({marks})", mem_ids).fetchall()
+    return facts, prov
+
+
+def forget_conversation_provenance(db, conv_id: str) -> None:
+    """Tombstone side of deleting conversation `conv_id` (SPEC §1, HALF 2). Runs in the CALLER's open
+    transaction so the whole conversation-delete is ATOMIC — a crash mid-way rolls back, never leaving a
+    fact anchored-nowhere-yet-'conversation'. Non-destructive to facts (this is the default KEEP path;
+    the opt-in "also forget" DELETE is a separate branch).
+
+    Three steps, in order:
+      1. RE-HOME — a surviving fact that loses its is_origin=1 anchor (its creating turn was in `conv_id`)
+         gets the EARLIEST surviving mention promoted to the anchor, so it stays reachable by the forget
+         query. "Earliest" is a TOTAL order — (conversations.ts, src_conv_id, src_seq) — so the pick is
+         fully deterministic (ts is the turn time; (conv_id, seq) uniquely identifies a turn → no ties).
+         is_origin is an INTERNAL forget-mechanism flag; re-homing it does NOT claim the fact was learned
+         at the new conversation (the "why" rendering lists mentions, it makes no origin claim).
+      2. Drop THIS conversation's mention rows.
+      3. TOMBSTONE — any conversation fact left with no mention at all flips to 'source-deleted' (the
+         last-source-gone case; a fact learned here and never restated lands here, correctly: no
+         conversation remains where it was said, so only Settings → Memory can delete it now)."""
+    # Facts whose anchor lives in this conversation (they will lose it in step 2).
+    losing = [r[0] for r in db.execute(
+        "SELECT memory_id FROM memory_provenance WHERE src_conv_id=? AND is_origin=1", (conv_id,)
+    ).fetchall()]
+    # Step 2 first (drop this conversation's mentions), so step 1 re-homes only onto SURVIVING rows.
+    db.execute("DELETE FROM memory_provenance WHERE src_conv_id=?", (conv_id,))
+    # Step 1 (re-home) — for each fact that just lost its anchor but still has a mention elsewhere.
+    for mid in losing:
+        row = db.execute(
+            "SELECT p.src_conv_id, p.src_seq FROM memory_provenance p "
+            "JOIN conversations c ON c.conv_id=p.src_conv_id AND c.seq=p.src_seq AND c.human_owned=1 "
+            "WHERE p.memory_id=? "
+            "ORDER BY c.ts ASC, p.src_conv_id ASC, p.src_seq ASC LIMIT 1", (mid,)
+        ).fetchone()
+        if row is not None:
+            db.execute(
+                "UPDATE memory_provenance SET is_origin=1 WHERE memory_id=? AND src_conv_id=? AND src_seq=?",
+                (mid, row[0], row[1]))
+    # Step 3 (tombstone) — a conversation fact with no mention left is honestly 'source-deleted'.
+    db.execute(
+        "UPDATE memory SET origin='source-deleted' WHERE origin='conversation' "
+        "AND NOT EXISTS (SELECT 1 FROM memory_provenance p WHERE p.memory_id=memory.id)")
 
 
 def list_all() -> list[dict]:
     """Every fact Vokter holds, newest first — the whole of what it knows about you."""
     with closing(get_db()) as db:
         rows = db.execute(
-            "SELECT id, content, source, created_at, confidence, core, health, pinned FROM memory"
+            "SELECT id, content, source, created_at, confidence, core, health, pinned, origin FROM memory"
             " ORDER BY created_at DESC, id DESC"
         ).fetchall()
     return [{"id": r[0], "content": r[1], "source": r[2], "created_at": r[3],
-             "confidence": r[4], "core": r[5], "health": r[6], "pinned": r[7]} for r in rows]
+             "confidence": r[4], "core": r[5], "health": r[6], "pinned": r[7],
+             "origin": r[8]} for r in rows]
 
 
 def edit(mem_id: int, content: str) -> bool:

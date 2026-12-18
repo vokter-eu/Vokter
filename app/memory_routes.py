@@ -11,6 +11,7 @@ Loopback-only, like the rest of the local API. The user sees and controls ALL of
 it — nothing is hidden.
 """
 import asyncio
+import re
 import unicodedata
 from contextlib import closing
 
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 
 import entities
 import memory
+import memory_export
 from chat import is_local_human_session
 from db import get_db
 from safety import HUMAN, enforce_http
@@ -41,9 +43,25 @@ class SuggestIn(BaseModel):
 
 
 def _norm(s: str) -> str:
-    """lowercase + strip accents — so dedupe ignores case/accents."""
+    """The dedup key — a DETERMINISTIC, RULE-BASED normal form, not a similarity score.
+
+    Normalizes FORM, never MEANING: lowercase, strip accents (NFKD + drop combining marks),
+    collapse internal whitespace, and strip trailing sentence punctuation — so "Es vegetariano."
+    and "es vegetariano" are ONE fact (the frequent real duplicate), while two genuinely different
+    assertions stay distinct. Case and accent folding are a BOUNDED, enumerable collision class
+    (e.g. es `papá`/`papa`, same shape as en `Polish`/`polish`); whitespace/punctuation stripping
+    is a pure under-merge reducer.
+
+    Do NOT "sharpen" this into an embedding/semantic-similarity threshold. That is an UNBOUNDED
+    merge (any two facts the model judges close collapse), and it would silently break the forget
+    guarantee: over-merging two different facts into one row's provenance makes "forget conversation
+    Y" miss a fact it should delete (over-merge → under-forget → a silent privacy leak, with no test
+    going red). See SPEC_memory_entities_provenance_v1 §1 "bounded vs unbounded". No stemming either
+    — it is the one cross-lemma over-merge vector in this family."""
     s = unicodedata.normalize("NFKD", s.strip().lower())
-    return "".join(c for c in s if not unicodedata.combining(c))
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"\s+", " ", s)                       # collapse internal whitespace runs → one space
+    return re.sub(r"[\s.!?…,;:·]+$", "", s)          # strip trailing whitespace + sentence punctuation
 
 
 def _recent_user_context(conv_id: str, message: str) -> list[str]:
@@ -94,9 +112,62 @@ async def memory_add(item: MemoryIn, x_vokter_human_session: str | None = Header
     # else falls back to 'told'. Storing here is ALWAYS an explicit user action —
     # the 2c chip's [Remember]/[Edit], or the review window's typed add.
     source = item.source if item.source in ("told", "learned") else "told"
-    row = memory.add(content, source=source, confidence=item.confidence)
+    # Provenance (SPEC §1): a direct UI/typed add is origin='user' — the user added it themselves,
+    # zero conversation mentions, rendered as "You added this on <date>." (never a fabricated source).
+    row = memory.add(content, source=source, confidence=item.confidence, origin="user")
     asyncio.create_task(memory.embed_pending())   # A1: embed the new fact in the background
     return row
+
+
+# ─── Restore-point routes — LITERAL paths, registered BEFORE the parameterized /{mem_id} routes ───
+# FastAPI matches routes in registration order: a literal `/api/memory/restore-points` MUST precede
+# `/api/memory/{mem_id}` or the param route eats "restore-points" as {mem_id} (a route SHADOW — it made
+# DELETE .../restore-points return 422 int-parse, breaking the primary retention control). Keep these ABOVE.
+# tests/route_shadow_test.py pins this: it fails on ROUTING (a literal behind a param sibling), not functions.
+@router.get("/api/memory/restore-points")
+def restore_points_list(x_vokter_human_session: str | None = Header(default=None)):
+    """The Settings → Memory restore-point list (SPEC §1). Human-gated (a peer/agent never lists deleted
+    material about the user — the C2a oracle). D4-fail-closed: a read error RAISES (500), never an empty
+    list, so a failure is never mistaken for 'no restore points'."""
+    _require_human(x_vokter_human_session)
+    try:
+        points = memory_export.list_points()
+    except OSError:
+        raise HTTPException(500, "could not read restore points")
+    return {"restore_points": [
+        {"id": p["dir"], "created_ts": p["created_ts"], "label": p["label"],
+         "n_facts": p["n_facts"]} for p in points]}
+
+
+class RestorePointRef(BaseModel):
+    id: str            # the restore point's directory, as returned by the list
+
+
+@router.post("/api/memory/restore-points/restore")
+async def restore_points_restore(ref: RestorePointRef,
+                                  x_vokter_human_session: str | None = Header(default=None)):
+    """Re-insert a restore point's facts (SPEC §1). Human-gated. Idempotent (memory_export.restore skips
+    facts already present), so a double-restore is a no-op. The point itself is NOT deleted by a restore."""
+    _require_human(x_vokter_human_session)
+    if memory_export.read_meta(ref.id) is None:
+        raise HTTPException(404, "restore point not found")
+    with closing(get_db()) as db:
+        restored = memory_export.restore(ref.id, db)
+        db.commit()
+    with closing(get_db()) as db:          # re-derive entities from the restored facts (deterministic)
+        entities.reindex(db)
+    asyncio.create_task(memory.embed_pending())
+    return {"ok": True, "restored": restored}
+
+
+@router.delete("/api/memory/restore-points")
+def restore_points_delete(ref: RestorePointRef,
+                          x_vokter_human_session: str | None = Header(default=None)):
+    """Hand-delete one restore point (SPEC §1 — the primary retention control). Human-gated."""
+    _require_human(x_vokter_human_session)
+    if not memory_export.delete_point(ref.id):
+        raise HTTPException(404, "restore point not found")
+    return {"ok": True}
 
 
 @router.patch("/api/memory/{mem_id}")
@@ -148,7 +219,10 @@ def memory_forget_all(confirm: bool = False,
     _require_human(x_vokter_human_session)
     enforce_http("memory.purge", None, context=HUMAN, confirmed=confirm)
     removed = memory.forget_all()
-    return {"ok": True, "forgotten": removed}
+    # A full wipe is a full wipe (SPEC §1): also purge restore points, or "forget everything" would leave
+    # encrypted exports of the facts it claimed to erase — a backdoor defeating the strongest delete.
+    purged = memory_export.purge_all()
+    return {"ok": True, "forgotten": removed, "restore_points_purged": purged}
 
 
 @router.post("/api/memory/suggest")
@@ -180,8 +254,22 @@ async def memory_suggest(item: SuggestIn,
     context = (_recent_user_context(item.conversation_id, message)
                if item.conversation_id else [])
     proposed = await memory.extract_candidate(message, context=context)
-    existing = {_norm(m["content"]) for m in memory.list_all()}
-    suggestions = [f for f in proposed if _norm(f) not in existing]
+    # Map normalised content -> fact id, so a dedup hit can RECORD the restatement as a 1:N mention
+    # instead of dropping it silently (SPEC §1): a fact said again in THIS conversation gains a
+    # provenance row for this turn, so a later "forget facts learned only here" counts honestly.
+    # Invisible metadata — no new fact, no re-confirm, the proposal behaviour is unchanged.
+    existing = {_norm(m["content"]): m["id"] for m in memory.list_all()}
+    src_seq = (memory.originating_user_seq(item.conversation_id, message)
+               if item.conversation_id else None)
+    suggestions = []
+    for f in proposed:
+        mid = existing.get(_norm(f))
+        if mid is None:
+            suggestions.append(f)                     # genuinely new → propose it
+        elif item.conversation_id and src_seq is not None:
+            # Dedup hit. record_mention attaches ONLY to an already-'conversation' fact (decision a),
+            # so a 'user'/'unknown' fact keeps its origin and zero mentions. Human-gated above.
+            memory.record_mention(mid, item.conversation_id, src_seq)
     return {"suggestions": suggestions}
 
 

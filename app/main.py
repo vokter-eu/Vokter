@@ -77,6 +77,15 @@ async def lifespan(_app: FastAPI):
     # idempotent, Ollama-free; demotes oldest overflow core → core=0 (still retrievable).
     import memory
     memory.enforce_core_budget()
+    # Restore-point hygiene (SPEC_memory_entities_provenance_v1 §1): drop any forget restore point past
+    # 90 days. Deterministic, no model, no network — a plain file prune, safe synchronously at boot. The
+    # user is the primary control (Settings → Memory); this is only the backstop against retaining
+    # opted-in-recoverable deleted material forever.
+    import memory_export
+    try:
+        memory_export.prune()
+    except OSError:
+        pass                      # a prune failure must never block boot; it retries next start
     sched_task  = asyncio.create_task(scheduler_loop())
     nostr_task  = asyncio.create_task(nostr_listener.start())
     # Embedding backfill / re-embed — compute or refresh vectors for any chunk or fact whose
