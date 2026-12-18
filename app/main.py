@@ -86,6 +86,16 @@ async def lifespan(_app: FastAPI):
         memory_export.prune()
     except OSError:
         pass                      # a prune failure must never block boot; it retries next start
+    # Chat-model self-heal (1.3.1, audit item 2): a pre-1.3.1 picker allowed selecting the
+    # EMBEDDER as the chat model; that config persists and every ask fails generically. If the
+    # engine positively reports the configured model can't chat, reset to the default. Engine
+    # down / no signal → skipped (heals on a later boot); must never block boot.
+    try:
+        import config_routes
+        if config_routes.heal_chat_model():
+            print("[boot] configured chat_model is not chat-capable — reset to the default")
+    except Exception:
+        pass
     sched_task  = asyncio.create_task(scheduler_loop())
     nostr_task  = asyncio.create_task(nostr_listener.start())
     # Embedding backfill / re-embed — compute or refresh vectors for any chunk or fact whose
